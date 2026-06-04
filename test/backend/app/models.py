@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+from datetime import datetime
+from enum import Enum
+from typing import Optional
+
+from pydantic import BaseModel, Field
+
+
+class SourceType(str, Enum):
+    paste = "paste"
+    upload = "upload"
+    git = "git"
+    webhook = "webhook"
+
+
+class ReviewStatus(str, Enum):
+    pending = "pending"
+    processing = "processing"
+    completed = "completed"
+    failed = "failed"
+
+
+class FindingStatus(str, Enum):
+    pending = "pending"
+    accepted = "accepted"
+    rejected = "rejected"
+    edited = "edited"
+
+
+class Severity(str, Enum):
+    critical = "严重"
+    high = "一般"
+    medium = "建议"
+    low = "low"
+    info = "info"
+
+
+class Category(str, Enum):
+    bug = "语法错误_逻辑错误_潜在Bug"
+    security = "安全风险"
+    performance = "性能问题"
+    style = "代码规范_命名_可读性"
+    maintainability = "可维护性_可扩展性"
+    best_practice = "最佳实践"
+
+
+class ChangeType(str, Enum):
+    added = "added"
+    modified = "modified"
+    deleted = "deleted"
+    renamed = "renamed"
+
+
+# ─── File / Diff Models ────────────────────────────────────
+
+class FileDiff(BaseModel):
+    path: str
+    old_path: Optional[str] = None
+    change_type: ChangeType
+    language: str
+    diff_text: str
+    source_lines: str
+    insertions: int = 0
+    deletions: int = 0
+
+
+class CodeDiff(BaseModel):
+    files: list[FileDiff]
+    total_insertions: int = 0
+    total_deletions: int = 0
+    source: SourceType
+
+
+# ─── Review Models ─────────────────────────────────────────
+
+class ReviewFinding(BaseModel):
+    """A single review finding from LLM output."""
+    file_path: str
+    line_start: int
+    line_end: int
+    severity: Severity
+    category: Category
+    title: str = Field(max_length=100)
+    description: str = Field(max_length=1000)
+    suggested_fix: Optional[str] = Field(default=None, max_length=2000)
+
+
+class ReviewSet(BaseModel):
+    """Complete review output for one diff/chunk."""
+    thinking: str = Field(
+        description="Internal reasoning about the diff, step by step.",
+        max_length=2000,
+    )
+    summary: str = Field(max_length=500)
+    overall_score: int = Field(ge=1, le=10)
+    findings: list[ReviewFinding]
+    positive_observations: list[str] = Field(default_factory=list, max_length=5)
+
+
+# ─── API Request / Response Models ─────────────────────────
+
+class ReviewRequest(BaseModel):
+    source_type: SourceType
+    content: str = ""
+    language: Optional[str] = None
+    git_url: Optional[str] = None
+    git_branch: Optional[str] = None
+    filename: Optional[str] = None
+
+
+class ReviewResponse(BaseModel):
+    id: str
+    status: ReviewStatus
+    created_at: datetime
+
+
+class FindingUpdate(BaseModel):
+    status: FindingStatus
+    human_note: Optional[str] = None
+    edited_fix: Optional[str] = None
+
+
+class FindingOut(BaseModel):
+    id: str
+    session_id: str
+    file_path: str
+    line_start: int
+    line_end: int
+    severity: Severity
+    category: Category
+    title: str
+    description: str
+    suggested_fix: Optional[str]
+    status: FindingStatus
+    human_note: Optional[str]
+    created_at: datetime
+
+
+class ReviewDetail(BaseModel):
+    id: str
+    source_type: SourceType
+    status: ReviewStatus
+    summary: Optional[str] = None
+    overall_score: Optional[int] = None
+    total_files: int = 0
+    total_findings: int = 0
+    accepted: int = 0
+    rejected: int = 0
+    edited: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost: float = 0.0
+    duration_ms: int = 0
+    findings: list[FindingOut] = []
+    created_at: datetime
+    completed_at: Optional[datetime] = None
+
+
+class ReviewListItem(BaseModel):
+    id: str
+    source_type: SourceType
+    status: ReviewStatus
+    total_findings: int
+    accepted: int
+    cost: float
+    created_at: datetime
+
+
+class WebhookPayload(BaseModel):
+    session_id: str
+    status: str
+    summary: str
+    accepted_findings: list[FindingOut]
+    metrics: dict

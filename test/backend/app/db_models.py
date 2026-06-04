@@ -1,0 +1,66 @@
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import Column, DateTime, Float, ForeignKey, Integer, String, Text, Boolean
+from sqlalchemy.orm import relationship
+
+from app.database import Base
+
+
+def _new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class ReviewSession(Base):
+    __tablename__ = "review_sessions"
+
+    id = Column(String, primary_key=True, default=_new_id)
+    source_type = Column(String(16), nullable=False)
+    status = Column(String(16), default="pending")
+    summary = Column(Text, nullable=True)
+    overall_score = Column(Integer, nullable=True)
+    total_files = Column(Integer, default=0)
+    total_findings = Column(Integer, default=0)
+    accepted = Column(Integer, default=0)
+    rejected = Column(Integer, default=0)
+    edited = Column(Integer, default=0)
+    input_tokens = Column(Integer, default=0)
+    output_tokens = Column(Integer, default=0)
+    cost = Column(Float, default=0.0)
+    duration_ms = Column(Integer, default=0)
+    webhook_url = Column(String, nullable=True)
+    webhook_sent = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=_utcnow)
+    completed_at = Column(DateTime, nullable=True)
+
+    findings = relationship(
+        "Finding",
+        back_populates="session",
+        cascade="all, delete-orphan",
+        order_by="Finding.severity_order, Finding.created_at",
+    )
+
+
+class Finding(Base):
+    __tablename__ = "findings"
+
+    id = Column(String, primary_key=True, default=_new_id)
+    session_id = Column(String, ForeignKey("review_sessions.id"), nullable=False)
+    file_path = Column(String, nullable=False)
+    line_start = Column(Integer, default=0)
+    line_end = Column(Integer, default=0)
+    severity = Column(String(16), nullable=False)
+    severity_order = Column(Integer, default=0)
+    category = Column(String(32), nullable=False)
+    title = Column(String(200), nullable=False)
+    description = Column(Text, nullable=True)
+    suggested_fix = Column(Text, nullable=True)
+    status = Column(String(16), default="pending")
+    human_note = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=_utcnow)
+
+    session = relationship("ReviewSession", back_populates="findings")

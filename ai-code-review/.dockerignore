@@ -1,0 +1,36 @@
+# API keys and secrets
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.venv/
+venv/
+**/__pycache__/
+
+# Database
+*.db
+
+# Uploads
+data/uploads/
+
+# Frontend
+node_modules/
+dist/
+.vite/
+
+# Git
+.git/
+.gitignore
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

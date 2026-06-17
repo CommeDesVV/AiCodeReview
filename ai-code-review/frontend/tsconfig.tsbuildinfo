@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/api/client.ts","./src/components/diffsection.tsx","./src/components/errorboundary.tsx","./src/pages/historypage.tsx","./src/pages/reviewpage.tsx","./src/pages/uploadpage.tsx"],"version":"5.6.3"}

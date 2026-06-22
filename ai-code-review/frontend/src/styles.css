@@ -400,3 +400,62 @@ code, pre {
   font-size: 14px; color: #e2e8f0; cursor: pointer; margin-bottom: 8px;
 }
 .compare-checkbox input { width: 16px; height: 16px; }
+
+/* ─── File Tree ───────────────────────────────────── */
+.file-tree {
+  padding: 4px 0;
+  font-size: 13px;
+}
+.tree-dir, .tree-file {
+  display: flex; align-items: center; gap: 6px;
+  padding: 4px 8px; cursor: pointer; border-radius: 4px;
+  user-select: none;
+}
+.tree-dir:hover, .tree-file:hover { background: #334155; }
+.tree-file-selected { background: #1e3a5f !important; color: #93c5fd; font-weight: 600; }
+.tree-arrow { font-size: 10px; color: #64748b; width: 12px; flex-shrink: 0; }
+.tree-dir-name { color: #e2e8f0; }
+.tree-file-name { color: #94a3b8; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-file-selected .tree-file-name { color: #93c5fd; }
+.tree-count {
+  font-size: 11px; padding: 0 6px; border-radius: 8px;
+  background: #334155; color: #94a3b8; flex-shrink: 0;
+}
+
+/* ─── Review Layout (File Tree + Content) ─────────── */
+.review-layout {
+  display: flex; gap: 20px; align-items: flex-start;
+}
+.review-sidebar {
+  width: 220px; flex-shrink: 0;
+  background: #1e293b; border: 1px solid #334155; border-radius: 8px;
+  position: sticky; top: 72px; max-height: calc(100vh - 100px);
+  overflow-y: auto;
+}
+.review-content {
+  flex: 1; min-width: 0;
+}
+
+/* ─── Git File Browser ──────────────────────────── */
+.git-file-browser {
+  margin-top: 12px;
+  background: #1e293b; border: 1px solid #334155; border-radius: 8px;
+}
+.git-file-browser-header {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 12px; border-bottom: 1px solid #334155;
+  font-size: 13px;
+}
+.git-file-count { color: #94a3b8; flex: 1; }
+.git-file-selected { color: #93c5fd; font-weight: 600; }
+.git-file-list {
+  max-height: 300px; overflow-y: auto;
+}
+.git-file-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 12px; cursor: pointer; font-size: 13px; color: #cbd5e1;
+}
+.git-file-item:hover { background: #334155; }
+.git-file-item.selected { color: #e2e8f0; }
+.git-file-item input { width: 14px; height: 14px; cursor: pointer; }
+.git-file-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

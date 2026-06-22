@@ -1,5 +1,6 @@
 """Tests for the code preparation service."""
 
+import os
 import subprocess
 from unittest.mock import patch, Mock
 
@@ -137,7 +138,7 @@ def _mock_run(side_effects):
 
 class TestPrepareFromGit:
     def test_normal_diff(self):
-        """Parse a normal multi-file diff correctly."""
+        """Parse a normal multi-file diff correctly (incremental mode)."""
         with _mock_run([
             Mock(returncode=0),                                  # clone
             Mock(returncode=0, stdout=_SAMPLE_DIFF),             # git show HEAD
@@ -147,14 +148,12 @@ class TestPrepareFromGit:
         assert diff.source.value == "git"
         assert len(diff.files) == 2
 
-        # First file: added
         f0 = diff.files[0]
         assert f0.path == "src/main.py"
         assert f0.change_type == ChangeType.added
         assert f0.language == "Python"
         assert f0.insertions == 3
 
-        # Second file: modified
         f1 = diff.files[1]
         assert f1.path == "src/utils.py"
         assert f1.change_type == ChangeType.modified
@@ -166,16 +165,15 @@ class TestPrepareFromGit:
     def test_specified_branch(self):
         """Branch parameter is passed to git clone."""
         with _mock_run([
-            Mock(returncode=0),                                  # clone (captured below)
+            Mock(returncode=0),                                  # clone
             Mock(returncode=0, stdout=""),                       # git show HEAD (empty)
         ]) as mock_run:
             diff = prepare_from_git("https://example.com/repo.git", branch="dev")
 
-        # Verify subprocess.run was called with --branch dev in the clone command
         clone_call = mock_run.call_args_list[0][0][0]
         assert "--branch" in clone_call
         assert "dev" in clone_call
-        assert len(diff.files) == 0  # empty diff
+        assert len(diff.files) == 0
 
     def test_clone_failure(self):
         """Raise RuntimeError when git clone fails."""
@@ -187,13 +185,44 @@ class TestPrepareFromGit:
                 prepare_from_git("https://example.com/invalid.git")
 
     def test_deleted_file_diff(self):
-        """Detect deleted files correctly."""
+        """Detect deleted files correctly (incremental mode)."""
         with _mock_run([
-            Mock(returncode=0),
-            Mock(returncode=0, stdout=_SAMPLE_DELETED_DIFF),
+            Mock(returncode=0),                                  # clone
+            Mock(returncode=0, stdout=_SAMPLE_DELETED_DIFF),    # git show HEAD
         ]):
             diff = prepare_from_git("https://example.com/repo.git")
 
         assert len(diff.files) == 1
         assert diff.files[0].change_type == ChangeType.deleted
         assert diff.files[0].deletions == 3
+
+    def test_full_scan(self):
+        """Walk all files in repo when incremental=False."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmpdir:
+            os.makedirs(os.path.join(tmpdir, "src"))
+            with open(os.path.join(tmpdir, "src/main.py"), "w") as f:
+                f.write("def hello():\n    print('hi')\n")
+            with open(os.path.join(tmpdir, "src/utils.js"), "w") as f:
+                f.write("function add(a, b) { return a + b; }\n")
+            with open(os.path.join(tmpdir, "README.md"), "w") as f:
+                f.write("# Test\n")
+            os.makedirs(os.path.join(tmpdir, "node_modules"))
+            with open(os.path.join(tmpdir, "node_modules/pkg.js"), "w") as f:
+                f.write("ignored")
+
+            with patch("app.services.prepare.tempfile.TemporaryDirectory") as mock_tmp:
+                mock_tmp.return_value.__enter__.return_value = tmpdir
+                with _mock_run([
+                    Mock(returncode=0),  # git clone (mocked to avoid real clone)
+                ]):
+                    diff = prepare_from_git("https://example.com/repo.git", incremental=False)
+
+        assert diff.source.value == "git"
+        # main.py, utils.js, README.md (node_modules/pkg.js should be ignored)
+        assert len(diff.files) == 3
+        paths = {f.path for f in diff.files}
+        assert "src/main.py" in paths
+        assert "src/utils.js" in paths
+        assert "README.md" in paths
+        assert all(f.change_type == ChangeType.added for f in diff.files)

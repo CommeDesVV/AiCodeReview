@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { createReview, uploadFile, listReviews, ReviewListItem } from '../api/client'
+import { createReview, uploadFile, listReviews, listModels, uploadContextFiles, getGitTree, ReviewListItem, ModelPreset, ContextFileResult } from '../api/client'
 
 type Tab = 'paste' | 'upload' | 'git'
 
@@ -20,11 +20,74 @@ export default function UploadPage({ onReviewCreated }: Props) {
   const [gitUrl, setGitUrl] = useState('')
   const [gitBranch, setGitBranch] = useState('')
 
+  // Git directory browser
+  const [gitFiles, setGitFiles] = useState<string[]>([])
+  const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set())
+  const [loadingTree, setLoadingTree] = useState(false)
+
+  const fetchGitTree = async () => {
+    if (!gitUrl.trim()) return
+    setLoadingTree(true)
+    setError('')
+    try {
+      const result = await getGitTree(gitUrl.trim(), gitBranch || undefined)
+      setGitFiles(result.files)
+      setSelectedPaths(new Set(result.files))
+    } catch (e: any) {
+      setError(e.message || 'Failed to list repository files')
+    } finally {
+      setLoadingTree(false)
+    }
+  }
+
+  const togglePath = (path: string) => {
+    setSelectedPaths(prev => {
+      const next = new Set(prev)
+      if (next.has(path)) next.delete(path)
+      else next.add(path)
+      return next
+    })
+  }
+
+  const selectAllFiles = () => setSelectedPaths(new Set(gitFiles))
+  const deselectAllFiles = () => setSelectedPaths(new Set())
+  const isAllSelected = gitFiles.length > 0 && selectedPaths.size === gitFiles.length
+
   // Upload
   const [file, setFile] = useState<File | null>(null)
 
-  // Diff-Only / Incremental
-  const [incremental, setIncremental] = useState(false)
+  // Full scan (unchecked = incremental diff only, checked = walk all files)
+  const [fullScan, setFullScan] = useState(false)
+
+  // Problem description
+  const [description, setDescription] = useState('')
+
+  // Model selector
+  const [modelPresets, setModelPresets] = useState<ModelPreset[]>([])
+  const [selectedModel, setSelectedModel] = useState('')
+
+  // Context file attachments
+  const [contextFiles, setContextFiles] = useState<ContextFileResult[]>([])
+  const [uploadingCtx, setUploadingCtx] = useState(false)
+
+  const handleContextFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files
+    if (!files || files.length === 0) return
+    setUploadingCtx(true)
+    try {
+      const result = await uploadContextFiles(Array.from(files))
+      setContextFiles(prev => [...prev, ...result.file_ids])
+    } catch (err: any) {
+      setError('Context file upload failed: ' + err.message)
+    } finally {
+      setUploadingCtx(false)
+      e.target.value = '' // reset input
+    }
+  }
+
+  const removeContextFile = (fileId: string) => {
+    setContextFiles(prev => prev.filter(f => f.file_id !== fileId))
+  }
 
   // Parent review
   const [enableCompare, setEnableCompare] = useState(false)
@@ -33,32 +96,40 @@ export default function UploadPage({ onReviewCreated }: Props) {
 
   useEffect(() => {
     listReviews(0, 20).then(r => setRecentReviews(r.items)).catch(() => {})
+    listModels().then(r => { setModelPresets(r.models); setSelectedModel('') }).catch(() => {})
   }, [])
 
   const handleSubmit = async () => {
     setLoading(true)
     setError('')
     try {
+      const extras: Record<string, any> = {}
+      if (description) extras.description = description
+      if (selectedModel) extras.model_preset = selectedModel
+      if (contextFiles.length > 0) extras.context_file_ids = contextFiles.map(f => f.file_id)
+      if (tab === 'git' && gitFiles.length > 0) extras.selected_paths = Array.from(selectedPaths)
+
       let parentOpt: Record<string, string> = {}
-      const incrementalOpt = incremental ? { incremental: true } : {}
+      // Default: incremental (diff only). Check "full scan" → walks all files.
+      const opts = fullScan ? { incremental: false } : { incremental: true }
       let resp
       if (tab === 'paste') {
         if (!code.trim()) { setError('Please paste some code'); setLoading(false); return }
         if (!filename.trim()) { setError('Filename is required'); setLoading(false); return }
         if (enableCompare && parentId) parentOpt = { parent_session_id: parentId }
-        resp = await createReview({ source_type: 'paste', content: code, filename: filename || undefined, ...parentOpt })
+        resp = await createReview({ source_type: 'paste', content: code, filename: filename || undefined, ...parentOpt, ...extras })
       } else if (tab === 'upload') {
         if (!file) { setError('Please select a file'); setLoading(false); return }
         const pid = enableCompare && parentId ? parentId : undefined
-        resp = await uploadFile(file, pid)
+        resp = await uploadFile(file, pid, description, selectedModel)
       } else {
         if (!gitUrl.trim()) { setError('Please enter a Git URL'); setLoading(false); return }
         // Auto-compare: find last completed git review for the same repo
         const prev = recentReviews
           .filter(r => r.status === 'completed' && r.source_type === 'git' && r.filename === gitUrl)
-          .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0]
+          .sort((a, b) => new Date(b.created_at + 'Z').getTime() - new Date(a.created_at + 'Z').getTime())[0]
         if (prev) parentOpt = { parent_session_id: prev.id }
-        resp = await createReview({ source_type: 'git', git_url: gitUrl, git_branch: gitBranch || undefined, ...parentOpt, ...incrementalOpt })
+        resp = await createReview({ source_type: 'git', git_url: gitUrl, git_branch: gitBranch || undefined, ...parentOpt, ...opts, ...extras })
       }
       onReviewCreated(resp.id)
     } catch (e: any) {
@@ -115,17 +186,44 @@ export default function UploadPage({ onReviewCreated }: Props) {
         {tab === 'git' && (
           <div className="form-group">
             <input placeholder="Git Repository URL (e.g. https://github.com/user/repo)" value={gitUrl} onChange={e => setGitUrl(e.target.value)} className="input wide" />
-            <input placeholder="Branch (optional, default: main)" value={gitBranch} onChange={e => setGitBranch(e.target.value)} className="input wide" />
+            <div style={{ display: 'flex', gap: 8 }}>
+              <input placeholder="Branch (optional, default: main)" value={gitBranch} onChange={e => setGitBranch(e.target.value)} className="input" />
+              <button className="btn secondary" onClick={fetchGitTree} disabled={loadingTree || !gitUrl.trim()}
+                style={{ whiteSpace: 'nowrap', padding: '8px 16px' }}>
+                {loadingTree ? '读取中...' : '📂 浏览目录'}
+              </button>
+            </div>
+
+            {gitFiles.length > 0 && (
+              <div className="git-file-browser">
+                <div className="git-file-browser-header">
+                  <span className="git-file-count">共 {gitFiles.length} 个文件</span>
+                  <button className="btn secondary small" onClick={isAllSelected ? deselectAllFiles : selectAllFiles}>
+                    {isAllSelected ? '取消全选' : '全选'}
+                  </button>
+                  <span className="git-file-selected">{selectedPaths.size} 个已选</span>
+                </div>
+                <div className="git-file-list">
+                  {gitFiles.map(path => (
+                    <div key={path} className={`git-file-item ${selectedPaths.has(path) ? 'selected' : ''}`}
+                      onClick={() => togglePath(path)}>
+                      <input type="checkbox" checked={selectedPaths.has(path)} readOnly />
+                      <span className="git-file-path">{path}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
 
-      {/* Diff-Only toggle (Git only) */}
+      {/* Full scan toggle (Git only — default is incremental diff like CodeRabbit) */}
       {tab === 'git' && (
         <div className="compare-option">
           <label className="compare-checkbox">
-            <input type="checkbox" checked={incremental} onChange={e => setIncremental(e.target.checked)} />
-            仅审查变更行（Diff Only）
+            <input type="checkbox" checked={fullScan} onChange={e => setFullScan(e.target.checked)} />
+            审查全部文件（不勾选仅审查变更行）
           </label>
         </div>
       )}
@@ -142,11 +240,75 @@ export default function UploadPage({ onReviewCreated }: Props) {
               <option value="">-- 选择上次审查 --</option>
               {orderedReviews.map(r => (
                 <option key={r.id} value={r.id}>
-                  {r.filename || 'unknown'} ({new Date(r.created_at).toLocaleDateString()})
+                  {r.filename || 'unknown'} ({new Date(r.created_at + 'Z').toLocaleDateString()})
                 </option>
               ))}
             </select>
           )}
+        </div>
+      )}
+
+      {/* Problem description */}
+      <div className="form-group" style={{ marginBottom: 8 }}>
+        <textarea
+          className="textarea"
+          placeholder="问题描述（可选）：描述你想审查的重点，例如「请重点检查登录模块的安全性」"
+          value={description}
+          onChange={e => setDescription(e.target.value)}
+          rows={3}
+          style={{ fontSize: 14 }}
+        />
+      </div>
+
+      {/* Context file attachments */}
+      <div className="compare-option" style={{ marginBottom: 16 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <label style={{ fontSize: 13, color: '#94a3b8', cursor: 'pointer' }}>
+            📎 上传附件
+            <input
+              type="file"
+              multiple
+              onChange={handleContextFileUpload}
+              style={{ display: 'none' }}
+              disabled={uploadingCtx}
+            />
+          </label>
+          {uploadingCtx && <span style={{ fontSize: 12, color: '#64748b' }}>上传中...</span>}
+        </div>
+        {contextFiles.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+            {contextFiles.map(f => (
+              <span key={f.file_id} style={{
+                display: 'inline-flex', alignItems: 'center', gap: 4,
+                background: '#1e3a5f', color: '#93c5fd', fontSize: 12,
+                padding: '3px 8px', borderRadius: 4,
+              }}>
+                {f.filename} ({(f.size / 1024).toFixed(1)}KB)
+                <span onClick={() => removeContextFile(f.file_id)}
+                  style={{ cursor: 'pointer', marginLeft: 2, color: '#fca5a5' }}>✕</span>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Model selector */}
+      {modelPresets.length > 0 && (
+        <div className="compare-option" style={{ marginBottom: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <label style={{ fontSize: 14, color: '#e2e8f0', whiteSpace: 'nowrap' }}>API 模型：</label>
+            <select
+              className="input wide"
+              value={selectedModel}
+              onChange={e => setSelectedModel(e.target.value)}
+              style={{ maxWidth: 300 }}
+            >
+              <option value="">默认（{modelPresets[0]?.name || '服务器配置'}）</option>
+              {modelPresets.map(m => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
+            </select>
+          </div>
         </div>
       )}
 

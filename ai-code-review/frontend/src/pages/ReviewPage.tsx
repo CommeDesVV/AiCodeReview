@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import DiffSection from '../components/DiffSection'
+import FileTree from '../components/FileTree'
 import { FindingOut, ReviewDetail, getReview, updateFinding, retryReview, notifyWebhook } from '../api/client'
 
 interface Props {
@@ -22,6 +23,7 @@ export default function ReviewPage({ sessionId, onBack }: Props) {
   const [notifying, setNotifying] = useState(false)
   const [severityFilter, setSeverityFilter] = useState<string>('全部')
   const [findingPage, setFindingPage] = useState(0)
+  const [selectedFile, setSelectedFile] = useState('')
   const PAGE_SIZE = 5
 
   const fetchReview = async () => {
@@ -40,17 +42,36 @@ export default function ReviewPage({ sessionId, onBack }: Props) {
   useEffect(() => {
     fetchReview().then(data => {
       if (data && (data.status === 'pending' || data.status === 'processing')) {
-        const interval = setInterval(async () => {
-          const d = await getReview(sessionId)
-          setReview(d)
-          if (d.status === 'completed' || d.status === 'failed') clearInterval(interval)
-        }, 2000)
+        let pollTimer: ReturnType<typeof setInterval> | null = null
+        let wsFailed = false
+
+        const startPoll = () => {
+          if (pollTimer) return
+          pollTimer = setInterval(async () => {
+            const d = await getReview(sessionId)
+            setReview(d)
+            if (d.status === 'completed' || d.status === 'failed') {
+              if (pollTimer !== null) { clearInterval(pollTimer); pollTimer = null }
+            }
+          }, 10000)
+        }
+
+        // WebSocket as primary update channel
         try {
           const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
           const ws = new WebSocket(proto + '//' + window.location.host + '/api/ws/' + sessionId)
-          ws.onmessage = () => { clearInterval(interval); fetchReview(); ws.close() }
-          ws.onerror = () => {}
-        } catch {}
+          ws.onmessage = () => { fetchReview(); ws.close() }
+          ws.onerror = () => { wsFailed = true }
+          ws.onclose = () => { if (wsFailed) startPoll() }
+        } catch { wsFailed = true }
+
+        // Fallback: start polling if WS didn't connect within 2s
+        const fallbackTimer = setTimeout(() => { if (wsFailed) startPoll() }, 2000)
+
+        return () => {
+          if (pollTimer) clearInterval(pollTimer)
+          clearTimeout(fallbackTimer)
+        }
       }
     })
   }, [sessionId])
@@ -97,8 +118,11 @@ export default function ReviewPage({ sessionId, onBack }: Props) {
   const filteredFindings = severityFilter === '全部'
     ? review.findings
     : review.findings.filter(f => f.severity === severityFilter)
-  const totalPages = Math.ceil(filteredFindings.length / PAGE_SIZE)
-  const pagedFindings = filteredFindings.slice(findingPage * PAGE_SIZE, (findingPage + 1) * PAGE_SIZE)
+  const fileFiltered = selectedFile
+    ? filteredFindings.filter(f => f.file_path === selectedFile)
+    : filteredFindings
+  const totalPages = Math.ceil(fileFiltered.length / PAGE_SIZE)
+  const pagedFindings = fileFiltered.slice(findingPage * PAGE_SIZE, (findingPage + 1) * PAGE_SIZE)
   const byFile = groupByFile(pagedFindings)
   const pendingCount = filteredFindings.filter(f => f.status === 'pending').length
   const allReviewed = pendingCount === 0 && filteredFindings.length > 0
@@ -149,6 +173,10 @@ export default function ReviewPage({ sessionId, onBack }: Props) {
             </div>
           </div>
 
+          {review.parent_session_id && review.status === 'completed' && <DiffSection sessionId={sessionId} severityFilter={severityFilter} />}
+
+          {review.summary && <SummaryBox text={review.summary} />}
+
           {/* Severity filter */}
           <div className="severity-filter">
             {SEVERITY_FILTERS.map(s => (
@@ -160,95 +188,120 @@ export default function ReviewPage({ sessionId, onBack }: Props) {
             ))}
           </div>
 
-          {review.parent_session_id && review.status === 'completed' && <DiffSection sessionId={sessionId} severityFilter={severityFilter} />}
-
-          {review.summary && <SummaryBox text={review.summary} />}
-
-          {Object.entries(byFile).map(([filePath, findings]) => (
-            <div key={filePath} className="file-group">
-              <h3 className="file-header">
-                {filePath}
-                <span className="finding-count">{findings.length} finding(s)</span>
-              </h3>
-              {findings.map(f => (
-                <div key={f.id} className={`finding-card ${f.status}`}>
-                  <div className="finding-meta">
-                    <span
-                      className="severity-tag"
-                      style={{ backgroundColor: SEVERITY_COLORS[f.severity] || '#6b7280' }}
-                    >
-                      {f.severity}
-                    </span>
-                    <span className="category-tag">{f.category}</span>
-                    <span className="lines">L{f.line_start}-{f.line_end}</span>
-                    {f.status !== 'pending' && (
-                      <span className={`status-tag ${f.status}`}>{f.status}</span>
-                    )}
+          {filteredFindings.length > 0 && (
+            <div className="review-layout">
+              <div className="review-sidebar">
+                <FileTree
+                  files={review.file_list?.length ? review.file_list : [...new Set(review.findings.map(f => f.file_path))].sort()}
+                  findingCounts={(() => {
+                    const counts: Record<string, number> = {}
+                    for (const f of filteredFindings) {
+                      counts[f.file_path] = (counts[f.file_path] || 0) + 1
+                    }
+                    return counts
+                  })()}
+                  selectedFile={selectedFile}
+                  onSelect={(path) => { setSelectedFile(path); setFindingPage(0) }}
+                />
+              </div>
+              <div className="review-content">
+                {selectedFile && (
+                  <div className="file-header" style={{ marginTop: 0 }}>
+                    {selectedFile}
+                    <span className="finding-count">{fileFiltered.length} finding(s)</span>
                   </div>
-                  <div className="finding-title">{f.title}</div>
-                  <div className="finding-desc">{f.description}</div>
-                  {f.code_snippet && (
-                    <details className="code-snippet-wrap">
-                      <summary className="code-snippet-toggle">查看源代码</summary>
-                      <pre className="code-snippet">{f.code_snippet}</pre>
-                    </details>
-                  )}
-                  {f.suggested_fix && (
-                    <div className="suggested-fix-wrap">
-                      <div className="suggested-fix-header">
-                        <span className={`suggested-fix-tag ${f.severity === '建议' ? 'snippet' : 'complete'}`}>
-                          {f.severity === '建议' ? '代码片段' : '完整代码'}
-                        </span>
-                        <button className="copy-btn" onClick={() => navigator.clipboard.writeText(f.suggested_fix!)}>
-                          复制代码
-                        </button>
+                )}
+
+                {Object.entries(byFile).map(([filePath, findings]) => (
+                  <div key={filePath} className="file-group">
+                    {!selectedFile && (
+                      <h3 className="file-header">
+                        {filePath}
+                        <span className="finding-count">{findings.length} finding(s)</span>
+                      </h3>
+                    )}
+                    {findings.map(f => (
+                      <div key={f.id} className={`finding-card ${f.status}`}>
+                        <div className="finding-meta">
+                          <span
+                            className="severity-tag"
+                            style={{ backgroundColor: SEVERITY_COLORS[f.severity] || '#6b7280' }}
+                          >
+                            {f.severity}
+                          </span>
+                          <span className="category-tag">{f.category}</span>
+                          <span className="lines">L{f.line_start}-{f.line_end}</span>
+                          {f.status !== 'pending' && (
+                            <span className={`status-tag ${f.status}`}>{f.status}</span>
+                          )}
+                        </div>
+                        <div className="finding-title">{f.title}</div>
+                        <div className="finding-desc">{f.description}</div>
+                        {f.code_snippet && (
+                          <details className="code-snippet-wrap">
+                            <summary className="code-snippet-toggle">查看源代码</summary>
+                            <pre className="code-snippet">{f.code_snippet}</pre>
+                          </details>
+                        )}
+                        {f.suggested_fix && (
+                          <div className="suggested-fix-wrap">
+                            <div className="suggested-fix-header">
+                              <span className={`suggested-fix-tag ${f.severity === '建议' ? 'snippet' : 'complete'}`}>
+                                {f.severity === '建议' ? '代码片段' : '完整代码'}
+                              </span>
+                              <button className="copy-btn" onClick={() => navigator.clipboard.writeText(f.suggested_fix!)}>
+                                复制代码
+                              </button>
+                            </div>
+                            <pre className="suggested-fix">{f.suggested_fix}</pre>
+                          </div>
+                        )}
+
+                        <div className="finding-actions">
+                          {f.status === 'pending' ? (
+                            <>
+                              <button className="btn accept" onClick={() => handleStatus(f, 'accepted')}>
+                                ✓ Accept
+                              </button>
+                              <button className="btn reject" onClick={() => handleStatus(f, 'rejected')}>
+                                ✗ Reject
+                              </button>
+                            </>
+                          ) : (
+                            <button className="btn secondary" onClick={() => handleStatus(f, 'pending')}>
+                              ↩ Undo
+                            </button>
+                          )}
+                        </div>
+
+                        {f.human_note && (
+                          <div className="human-note">
+                            <strong>Note:</strong> {f.human_note}
+                          </div>
+                        )}
                       </div>
-                      <pre className="suggested-fix">{f.suggested_fix}</pre>
-                    </div>
-                  )}
-
-                  <div className="finding-actions">
-                    {f.status === 'pending' ? (
-                      <>
-                        <button className="btn accept" onClick={() => handleStatus(f, 'accepted')}>
-                          ✓ Accept
-                        </button>
-                        <button className="btn reject" onClick={() => handleStatus(f, 'rejected')}>
-                          ✗ Reject
-                        </button>
-                      </>
-                    ) : (
-                      <button className="btn secondary" onClick={() => handleStatus(f, 'pending')}>
-                        ↩ Undo
-                      </button>
-                    )}
+                    ))}
                   </div>
+                ))}
 
-                  {f.human_note && (
-                    <div className="human-note">
-                      <strong>Note:</strong> {f.human_note}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          ))}
+                {totalPages > 1 && (
+                  <div className="history-pagination" style={{ marginTop: 16 }}>
+                    <button className="btn secondary small" disabled={findingPage === 0} onClick={() => setFindingPage(p => p - 1)}>Prev</button>
+                    <span className="history-page-info">
+                      <input className="page-jump" type="number" min={1} max={totalPages} value={findingPage + 1}
+                        onChange={e => { const v = parseInt(e.target.value); if (v >= 1 && v <= totalPages) setFindingPage(v - 1) }}
+                        style={{ width: 40, textAlign: 'center' }} /> / {totalPages}
+                    </span>
+                    <button className="btn secondary small" disabled={findingPage >= totalPages - 1} onClick={() => setFindingPage(p => p + 1)}>Next</button>
+                  </div>
+                )}
 
-          {totalPages > 1 && (
-            <div className="history-pagination" style={{ marginTop: 16 }}>
-              <button className="btn secondary small" disabled={findingPage === 0} onClick={() => setFindingPage(p => p - 1)}>Prev</button>
-              <span className="history-page-info">
-                <input className="page-jump" type="number" min={1} max={totalPages} value={findingPage + 1}
-                  onChange={e => { const v = parseInt(e.target.value); if (v >= 1 && v <= totalPages) setFindingPage(v - 1) }}
-                  style={{ width: 40, textAlign: 'center' }} /> / {totalPages}
-              </span>
-              <button className="btn secondary small" disabled={findingPage >= totalPages - 1} onClick={() => setFindingPage(p => p + 1)}>Next</button>
-            </div>
-          )}
-
-          {totalPages > 0 && (
-            <div style={{ textAlign: 'center', color: '#64748b', fontSize: 13, marginTop: 8 }}>
-              {filteredFindings.length} finding(s){review.total_findings > filteredFindings.length ? ` (filtered from ${review.total_findings})` : ''}
+                {totalPages > 0 && (
+                  <div style={{ textAlign: 'center', color: '#64748b', fontSize: 13, marginTop: 8 }}>
+                    {fileFiltered.length} finding(s){filteredFindings.length > fileFiltered.length ? ` (filtered from ${filteredFindings.length})` : ''}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 

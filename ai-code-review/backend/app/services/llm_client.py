@@ -16,7 +16,7 @@ from app.models import ReviewSet
 
 SYSTEM_PROMPT_SUFFIX = """\n\nYou MUST respond with a valid JSON object (no markdown wrapping, no code fences). Use this exact schema:
 {
-  "summary": "评审总结",
+  "summary": "(仅最终总结时使用，本文件可留空)",
   "overall_score": "总体评分 1-10 (10=最好)",
   "findings": [
     {
@@ -43,18 +43,30 @@ class LLMResult:
 
 
 class LLMClient:
-    def __init__(self):
-        kwargs = {"api_key": settings.anthropic_api_key}
-        if settings.api_base_url:
-            kwargs["base_url"] = settings.api_base_url
+    def __init__(self, model: str = "", api_base_url: str = "", api_key: str = ""):
+        use_model = model or settings.model
+        use_base_url = api_base_url or settings.api_base_url
+
+        # Resolve API key: explicit value > preset sentinel > default
+        if api_key:
+            if api_key == "deepseek":
+                use_key = settings.deepseek_api_key or settings.anthropic_api_key
+            else:
+                use_key = api_key
+        else:
+            use_key = settings.anthropic_api_key
+
+        kwargs = {"api_key": use_key}
+        if use_base_url:
+            kwargs["base_url"] = use_base_url
         kwargs["timeout"] = 600
         self.client = anthropic.Anthropic(**kwargs)
         self.max_tokens = settings.max_tokens
 
         # When using a proxy (DeepSeek, etc.), use a model name that doesn't
         # trigger extended thinking — it wastes tokens on reasoning we don't use.
-        self.model = settings.model
-        if settings.api_base_url and self.model == "claude-sonnet-4-20250514":
+        self.model = use_model
+        if use_base_url and self.model == "claude-sonnet-4-20250514":
             # Underlying model: maps to deepseek-chat via DeepSeek's Anthropic proxy
             self.model = "deepseek-chat"
 
@@ -146,18 +158,18 @@ class LLMClient:
             except Exception:
                 pass
 
-        # Strategy 3: truncated JSON — try progressively removing incomplete lines
+        # Strategy 3: truncated JSON — try appending closing brackets in likely orders
         lines = cleaned.split("\n")
         for trim in range(min(5, len(lines))):
             snippet = "\n".join(lines[:len(lines) - trim])
             need_braces = snippet.count("{") - snippet.count("}")
             need_squares = snippet.count("[") - snippet.count("]")
             if need_braces > 0 or need_squares > 0:
-                from itertools import permutations
-                items = ["}"] * need_braces + ["]"] * need_squares
-                for perm in set(permutations(items)):
+                closers = ["}"] * need_braces + ["]"] * need_squares
+                # Try } first then ], and ] first then } — no factorial permutations
+                for order in (closers, ["]"] * need_squares + ["}"] * need_braces):
                     try:
-                        data = json.loads(snippet + "".join(perm))
+                        data = json.loads(snippet + "".join(order))
                         return ReviewSet(**data)
                     except Exception:
                         pass

@@ -108,6 +108,16 @@ class ReviewRequest(BaseModel):
     filename: Optional[str] = None
     parent_session_id: Optional[str] = None
     incremental: bool = False
+    description: str = ""  # #2: user's problem description / context for the review
+    model_preset: str = ""  # #5: empty = use server default, otherwise preset id
+    context_file_ids: list[str] = []  # file IDs from POST /context-files
+    selected_paths: list[str] = []  # #1: empty = all files, non-empty = only these paths
+
+
+class GitTreeRequest(BaseModel):
+    """Request to list files in a git repo without starting a review."""
+    git_url: str
+    git_branch: Optional[str] = None
 
 
 class ReviewResponse(BaseModel):
@@ -146,6 +156,7 @@ class ReviewDetail(BaseModel):
     summary: Optional[str] = None
     overall_score: Optional[int] = None
     total_files: int = 0
+    file_list: list[str] = []  # complete list of file paths reviewed
     total_findings: int = 0
     accepted: int = 0
     rejected: int = 0

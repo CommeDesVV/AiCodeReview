@@ -2,13 +2,14 @@ import logging
 from urllib.request import Request, urlopen
 
 import json
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
 from app.db_models import ReviewSession as DBReviewSession
 from app.models import ReviewResponse, ReviewStatus, SourceType, WebhookPayload
+import app.tasks.executor as _exec_mod
 from app.tasks.review_task import run_review
 
 logger = logging.getLogger(__name__)
@@ -17,7 +18,7 @@ router = APIRouter(prefix="/api/webhook", tags=["webhook"])
 
 
 @router.post("/ci")
-def receive_webhook(body: dict, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+def receive_webhook(body: dict, db: Session = Depends(get_db)):
     """Receive webhook from CI/CD pipeline and start a review.
 
     Expects JSON body with:
@@ -41,7 +42,7 @@ def receive_webhook(body: dict, background_tasks: BackgroundTasks, db: Session =
     db.refresh(session)
 
     payload = {"git_url": git_url, "git_branch": branch}
-    background_tasks.add_task(run_review, session.id, SourceType.webhook.value, payload)
+    _exec_mod.review_executor.submit(session.id, run_review, session.id, SourceType.webhook.value, payload)
 
     logger.info("CI webhook triggered review %s from %s", session.id, git_url)
     return ReviewResponse(id=session.id, status=ReviewStatus.pending, created_at=session.created_at)

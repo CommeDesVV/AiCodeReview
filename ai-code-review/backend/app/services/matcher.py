@@ -41,6 +41,9 @@ def match_findings(old_findings, new_findings):
       2. Same file_path + title similarity > 60%
       3. Same file_path + category (line-agnostic)
 
+    Findings with status="rejected" in the old set are skipped — they are
+    considered confirmed false positives and won't appear in fixed or remaining.
+
     Returns (fixed, remaining, new_findings) where each is a list.
     - fixed: findings that existed in old but not in new (matched none of the levels)
     - remaining: findings that exist in both (matched at any level)
@@ -55,6 +58,10 @@ def match_findings(old_findings, new_findings):
 
     new_used = set()
     for of in old_list:
+        # Skip rejected findings — user confirmed them as false positives
+        of_status = getattr(of, "status", "")
+        if of_status == "rejected":
+            continue
         matched = False
         for level in (1, 2, 3):
             idx, data = _match_finding(of, new_list, new_used, level)
@@ -75,6 +82,7 @@ def match_findings(old_findings, new_findings):
 
 def _finding_dict(f):
     """Convert a Finding ORM object or Pydantic model to a dict."""
+    status = getattr(f, "status", "")
     if hasattr(f, "__table__"):  # SQLAlchemy model
         return {
             "id": f.id,
@@ -86,6 +94,7 @@ def _finding_dict(f):
             "title": f.title,
             "description": f.description,
             "suggested_fix": f.suggested_fix,
+            "status": status,
         }
     return {
         "id": getattr(f, "id", ""),
@@ -97,4 +106,5 @@ def _finding_dict(f):
         "title": f.title,
         "description": f.description,
         "suggested_fix": f.suggested_fix,
+        "status": status,
     }

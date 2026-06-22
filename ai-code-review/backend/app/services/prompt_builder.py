@@ -88,13 +88,22 @@ SYSTEM_PROMPT = """你是一位资深的 后端/前端/测试开发 专家，擅
 - 代码仅展示变更部分（diff 或片段），而非完整项目，如有需要更多上下文才能判断的情况请注明
 - **逐项勾选上述清单**，确保不遗漏
 - 专业、客观、建设性的语气
-- **完整修改代码**: 对于"严重"或"一般"级别的 finding，suggested_fix 必须给出**完整的函数/方法替换代码**，而非仅 diff 片段；对于"建议"级别给出简短代码示例即可。确保完整代码可直接复制替换。"""
+- **完整修改代码**: 对于"严重"或"一般"级别的 finding，suggested_fix 必须给出**完整的函数/方法替换代码**，而非仅 diff 片段；对于"建议"级别给出简短代码示例即可。确保完整代码可直接复制替换。
+
+## 总结要求
+summary 字段应是一个高层的审查总结，包含：
+1. 整体代码质量评价（良好/一般/差）
+2. 发现了哪些类别的问题（安全/性能/逻辑/规范）
+3. 建议优先修复的方向
+不要罗列具体的 finding，不要描述文件内容，不要使用"该文件是/该功能是"这类描述性语句。"""
 
 
 def build_review_messages(diff: CodeDiff, previous_findings: Optional[list[dict]] = None,
                           project_files: Optional[list[str]] = None,
                           incremental: bool = False,
-                          db=None) -> tuple[str, list[dict]]:
+                          db=None,
+                          description: str = "",
+                          context_file_contents: Optional[dict[str, str]] = None) -> tuple[str, list[dict]]:
     """Build system prompt and messages for the LLM call.
 
     If previous_findings is provided, include them in the user message for context
@@ -107,6 +116,10 @@ def build_review_messages(diff: CodeDiff, previous_findings: Optional[list[dict]
     and instruct the LLM to focus only on the changed lines.
 
     If db is provided, custom rules from the database are merged into the prompt.
+
+    If description is provided, include it as user-provided context for the review.
+
+    If context_file_contents is provided, include uploaded context files as reference.
     """
     system = SYSTEM_PROMPT
 
@@ -119,6 +132,23 @@ def build_review_messages(diff: CodeDiff, previous_findings: Optional[list[dict]
         )
 
     user_parts = []
+
+    if description:
+        user_parts.append(
+            "## 用户提供的审查上下文\n"
+            "提交者提供了以下补充说明，请结合这些信息进行审查：\n"
+            f"{description}\n"
+        )
+
+    if context_file_contents:
+        file_block = []
+        for fname, content in context_file_contents.items():
+            file_block.append(f"### {fname}\n```\n{content}\n```")
+        user_parts.append(
+            "## 用户上传的上下文文件\n"
+            "提交者上传了以下文件作为参考上下文的补充：\n" +
+            "\n\n".join(file_block)
+        )
 
     if previous_findings:
         pending = [f for f in previous_findings if f.get("status") != "rejected"]

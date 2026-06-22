@@ -3,6 +3,7 @@ import { DiffResult, getReviewDiff } from '../api/client'
 
 interface Props {
   sessionId: string
+  severityFilter?: string
 }
 
 const SEVERITY_COLORS: Record<string, string> = {
@@ -11,7 +12,7 @@ const SEVERITY_COLORS: Record<string, string> = {
   建议: '#2563eb',
 }
 
-export default function DiffSection({ sessionId }: Props) {
+export default function DiffSection({ sessionId, severityFilter }: Props) {
   const [diff, setDiff] = useState<DiffResult | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -47,15 +48,27 @@ export default function DiffSection({ sessionId }: Props) {
   )
   if (!diff) return null
 
+  const filterBy = (items: any[] | { old: any; new: any }[], key: string) => {
+    if (!severityFilter || severityFilter === '全部') return items
+    return items.filter((item: any) => {
+      if (item.old && item.new) return item.new[key] === severityFilter
+      return item[key] === severityFilter
+    })
+  }
+
+  const fixed = filterBy(diff.fixed, 'severity') as any[]
+  const remaining = filterBy(diff.remaining, 'severity') as { old: any; new: any }[]
+  const new_ = filterBy(diff.new, 'severity') as any[]
+
   return (
     <div className="diff-section">
       <h3>与上次审查对比</h3>
-      {diff.fixed_count === 0 && diff.remaining_count === 0 && diff.new_count === 0 && <p style={{color:"#94a3b8"}}>No changes detected between reviews.</p>}
+      {fixed.length === 0 && remaining.length === 0 && new_.length === 0 && <p style={{color:"#94a3b8"}}>No changes detected between reviews.</p>}
       <div className="diff-cards">
-        {diff.fixed_count > 0 && (
+        {fixed.length > 0 && (
           <div className="diff-card fixed">
-            <div className="diff-card-title">已解决 {diff.fixed_count} 个</div>
-            {diff.fixed.map((f, i) => (
+            <div className="diff-card-title">已解决 {fixed.length} 个</div>
+            {fixed.map((f, i) => (
               <div key={i} className="diff-item">
                 <span className="severity-tag" style={{ backgroundColor: SEVERITY_COLORS[f.severity] || '#6b7280' }}>
                   {f.severity}
@@ -65,23 +78,23 @@ export default function DiffSection({ sessionId }: Props) {
             ))}
           </div>
         )}
-        {diff.remaining_count > 0 && (
+        {remaining.length > 0 && (
           <div className="diff-card remaining">
-            <div className="diff-card-title">仍有 {diff.remaining_count} 个</div>
-            {diff.remaining.map((r, i) => (
+            <div className="diff-card-title">仍有 {remaining.length} 个</div>
+            {remaining.map((r, i) => (
               <div key={i} className="diff-item">
-                <span className="severity-tag" style={{ backgroundColor: SEVERITY_COLORS[r.old.severity] || '#6b7280' }}>
-                  {r.old.severity}
+                <span className="severity-tag" style={{ backgroundColor: SEVERITY_COLORS[r.new.severity] || '#6b7280' }}>
+                  {r.new.severity}
                 </span>
-                {r.old.title}
+                {r.new.title}
               </div>
             ))}
           </div>
         )}
-        {diff.new_count > 0 && (
+        {new_.length > 0 && (
           <div className="diff-card new-found">
-            <div className="diff-card-title">新发现 {diff.new_count} 个</div>
-            {diff.new.map((f, i) => (
+            <div className="diff-card-title">新发现 {new_.length} 个</div>
+            {new_.map((f, i) => (
               <div key={i} className="diff-item">
                 <span className="severity-tag" style={{ backgroundColor: SEVERITY_COLORS[f.severity] || '#6b7280' }}>
                   {f.severity}

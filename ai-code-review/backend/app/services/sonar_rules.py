@@ -290,6 +290,11 @@ RULES = {
 }
 
 
+def get_builtin_rules() -> dict:
+    """Return the built-in RULES dict (for merging with custom rules)."""
+    return RULES
+
+
 _SEVERITY_ORDER = {"Blocker": 0, "Critical": 1, "Major": 2, "Minor": 3, "Info": 4}
 
 # SonarQube 5级 → 我们 3级映射
@@ -333,26 +338,42 @@ def get_rules_by_type(language: str, rule_type: str) -> list[tuple]:
     return rules
 
 
-def format_rules_for_prompt(language: str) -> str:
-    """生成可供 prompt_builder 直接使用的检查清单文本。"""
-    rules = get_rules(language)
-    if not rules:
+def format_rules_for_prompt(language: str, db=None) -> str:
+    """生成可供 prompt_builder 直接使用的检查清单文本。
+
+    从 DB 读取所有启用的规则（内置 + 自定义），按语言匹配。
+    """
+    if db is None:
         return ""
 
-    lines = [f"\n## SonarQube 规则检查清单（{language}）\n"]
+    from app.db_models import Rule as DBRule
+    db_rules = (
+        db.query(DBRule)
+        .filter(DBRule.language == language, DBRule.enabled == True)
+        .order_by(DBRule.rule_type, DBRule.severity, DBRule.title)
+        .all()
+    )
+
+    if not db_rules:
+        return ""
+
+    lines = [f"\n## 规则检查清单（{language}）\n"]
     for rule_type in ("Bug", "Vulnerability", "Code Smell"):
-        typed = [r for r in rules if r[1] == rule_type]
+        typed = [r for r in db_rules if r.rule_type == rule_type]
         if not typed:
             continue
-        # 按严重级别排序：Blocker → Critical → Major → Minor → Info
-        typed.sort(key=lambda r: _SEVERITY_ORDER.get(r[2], 99))
         lines.append(f"\n### {rule_type}")
         current_sev = None
-        for rid, _, sev, msg, detail in typed:
-            mapped = map_severity(sev)
-            if mapped != current_sev:
-                lines.append(f"\n**{mapped}**")
-                current_sev = mapped
-            lines.append(f"- [{rid}] {msg}")
-            lines.append(f"  {detail}")
+        for r in typed:
+            if r.severity != current_sev:
+                lines.append(f"\n**{r.severity}**")
+                current_sev = r.severity
+            prefix = "BUILTIN" if r.source == "builtin" else "CUSTOM"
+            lines.append(f"- [{prefix}] {r.title}")
+            if r.description:
+                lines.append(f"  {r.description}")
     return "\n".join(lines)
+
+
+# Reverse map: our 3-level → SonarQube 5-level (for custom rule storage)
+_reverse_severity = {"严重": "Critical", "一般": "Major", "建议": "Minor"}

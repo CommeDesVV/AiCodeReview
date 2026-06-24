@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 from sqlalchemy import Column, DateTime, Float, ForeignKey, Index, Integer, String, Text, Boolean
 from sqlalchemy.orm import relationship
 
+from sqlalchemy import text
+
 from app.database import Base
 
 
@@ -96,8 +98,8 @@ class Rule(Base):
     severity = Column(String(16), nullable=False)    # 严重 / 一般 / 建议
     title = Column(String(200), nullable=False)
     description = Column(Text, nullable=True)
-    enabled = Column(Boolean, default=True)
-    source = Column(String(16), default="custom")   # "builtin" | "custom"
+    enabled = Column(Boolean, default=True, server_default=text("1"))
+    source = Column(String(16), default="custom", server_default=text("'custom'"))   # "builtin" | "custom"
     created_at = Column(DateTime, default=_utcnow)
 
 

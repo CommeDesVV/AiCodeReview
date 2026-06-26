@@ -431,6 +431,57 @@ def prepare_from_workspace(repo_path: str, selected_paths: list[str] | None = No
     return CodeDiff(files=merged, total_insertions=total_ins, total_deletions=total_del, source=SourceType.workspace)
 
 
+def list_workspace_files(repo_path: str) -> list[str]:
+    """List all reviewable files in a local git workspace: tracked + untracked.
+
+    Unlike list_git_files() which clones a remote repo, this operates directly
+    on a local git repository to also capture untracked files.
+    """
+    repo_path = repo_path.replace("\\", "/")
+    # Resolve to git root
+    try:
+        top = subprocess.run(
+            ["git", "-C", repo_path, "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if top.returncode != 0:
+            raise ValueError(f"不是有效的 git 仓库: {repo_path}")
+        repo_path = top.stdout.strip()
+    except Exception as e:
+        raise ValueError(f"不是有效的 git 仓库: {repo_path}") from e
+
+    seen: set[str] = set()
+
+    # Use -c core.quotepath=false so non-ASCII filenames aren't escaped
+    git_cfg = ["git", "-c", "core.quotepath=false"]
+
+    # 1. Tracked files
+    r1 = subprocess.run(
+        [*git_cfg, "-C", repo_path, "ls-files"],
+        capture_output=True, text=True, timeout=30,
+    )
+    for path in r1.stdout.strip().splitlines():
+        if not path:
+            continue
+        path = path.replace("\\", "/")
+        if not should_ignore(path):
+            seen.add(path)
+
+    # 2. Untracked files (respect .gitignore)
+    r2 = subprocess.run(
+        [*git_cfg, "-C", repo_path, "ls-files", "--others", "--exclude-standard"],
+        capture_output=True, text=True, timeout=30,
+    )
+    for path in r2.stdout.strip().splitlines():
+        if not path:
+            continue
+        path = path.replace("\\", "/")
+        if not should_ignore(path):
+            seen.add(path)
+
+    return sorted(seen)
+
+
 def _get_default_branch(repo_path: str) -> str:
     r = subprocess.run(
         ["git", "-C", repo_path, "symbolic-ref", "refs/remotes/origin/HEAD"],

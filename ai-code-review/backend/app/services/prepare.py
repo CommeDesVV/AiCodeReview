@@ -30,6 +30,7 @@ _GENERATED_PATTERNS = [
     re.compile(r"test_Code_origin/"),
     re.compile(r"test_Code/"),
     re.compile(r"test_upload/"),
+    re.compile(r"(?:^|/)test/"),
 ]
 
 _EXTENSION_LANGUAGE_MAP = {

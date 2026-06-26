@@ -10,6 +10,7 @@ dist/
 *.gz
 test_Code_origin/
 test_Code/
+test/
 test_upload/
 testcase.py
 *.log

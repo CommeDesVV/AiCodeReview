@@ -6,4 +6,11 @@ backend/.env
 node_modules/
 dist/
 *.zip
-.7z
+*.7z
+*.gz
+test_Code_origin/
+test_Code/
+test_upload/
+testcase.py
+*.log
+cookie.txt

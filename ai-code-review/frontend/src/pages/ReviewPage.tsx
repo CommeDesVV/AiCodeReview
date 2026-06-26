@@ -40,40 +40,32 @@ export default function ReviewPage({ sessionId, onBack }: Props) {
   }
 
   useEffect(() => {
+    let pollTimer: ReturnType<typeof setInterval> | null = null
+
+    const poll = async () => {
+      const d = await getReview(sessionId)
+      setReview(d)
+      if (d.status === 'completed' || d.status === 'failed') {
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null }
+      }
+    }
+
     fetchReview().then(data => {
       if (data && (data.status === 'pending' || data.status === 'processing')) {
-        let pollTimer: ReturnType<typeof setInterval> | null = null
-        let wsFailed = false
-
-        const startPoll = () => {
-          if (pollTimer) return
-          pollTimer = setInterval(async () => {
-            const d = await getReview(sessionId)
-            setReview(d)
-            if (d.status === 'completed' || d.status === 'failed') {
-              if (pollTimer !== null) { clearInterval(pollTimer); pollTimer = null }
-            }
-          }, 10000)
-        }
-
-        // WebSocket as primary update channel
+        // WebSocket for fast notification (doesn't block polling)
         try {
           const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
           const ws = new WebSocket(proto + '//' + window.location.host + '/api/ws/' + sessionId)
           ws.onmessage = () => { fetchReview(); ws.close() }
-          ws.onerror = () => { wsFailed = true }
-          ws.onclose = () => { if (wsFailed) startPoll() }
-        } catch { wsFailed = true }
+          ws.onerror = () => {}
+        } catch {}
 
-        // Fallback: start polling if WS didn't connect within 2s
-        const fallbackTimer = setTimeout(() => { if (wsFailed) startPoll() }, 2000)
-
-        return () => {
-          if (pollTimer) clearInterval(pollTimer)
-          clearTimeout(fallbackTimer)
-        }
+        // Polling as primary mechanism — starts immediately
+        pollTimer = setInterval(poll, 5000)
       }
     })
+
+    return () => { if (pollTimer) clearInterval(pollTimer) }
   }, [sessionId])
 
   const refresh = async () => {
@@ -185,6 +177,10 @@ export default function ReviewPage({ sessionId, onBack }: Props) {
             <div className="card">
               <div className="card-value">{review.input_tokens + review.output_tokens}</div>
               <div className="card-label">Tokens (in+out)</div>
+            </div>
+            <div className="card">
+              <div className="card-value">{Math.floor(review.duration_ms / 60000)}m {Math.floor((review.duration_ms % 60000) / 1000)}s</div>
+              <div className="card-label">Duration</div>
             </div>
           </div>
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createReview, uploadFile, listReviews, listModels, uploadContextFiles, getGitTree, ocrReview, ReviewListItem, ModelPreset, ContextFileResult } from '../api/client'
+import CheckboxTree from '../components/CheckboxTree'
 
 type Tab = 'paste' | 'upload' | 'git' | 'ocr'
 
@@ -31,6 +32,35 @@ export default function UploadPage({ onReviewCreated }: Props) {
   const [ocrFromRef, setOcrFromRef] = useState('')
   const [ocrToRef, setOcrToRef] = useState('')
   const [ocrMode, setOcrMode] = useState<'workspace' | 'commit' | 'branch'>('workspace')
+  const [ocrIsScan, setOcrIsScan] = useState(false)
+  const [scanPath, setScanPath] = useState('')
+  const [maxTokensBudget, setMaxTokensBudget] = useState(0)
+  const [ocrFiles, setOcrFiles] = useState<string[]>([])
+  const [ocrSelectedPaths, setOcrSelectedPaths] = useState<Set<string>>(new Set())
+  const [loadingOcrTree, setLoadingOcrTree] = useState(false)
+
+  const fetchOcrTree = async () => {
+    if (!ocrRepoPath.trim()) return
+    setLoadingOcrTree(true)
+    setError('')
+    try {
+      const result = await getGitTree(ocrRepoPath.trim())
+      if (!result || !Array.isArray(result.files)) throw new Error('Invalid server response')
+      setOcrFiles(result.files)
+      setOcrSelectedPaths(new Set(result.files))
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : ''
+      if (msg.includes('不是有效的 git 仓库') || msg.includes('路径不存在')) {
+        setError(msg)
+      } else if (msg.includes('Failed to clone')) {
+        setError('无法读取仓库，请检查路径是否有权限访问')
+      } else {
+        setError('读取仓库文件失败: ' + (msg || '未知错误'))
+      }
+    } finally {
+      setLoadingOcrTree(false)
+    }
+  }
 
   const fetchGitTree = async () => {
     if (!gitUrl.trim()) return
@@ -47,11 +77,18 @@ export default function UploadPage({ onReviewCreated }: Props) {
     }
   }
 
-  const togglePath = (path: string) => {
-    setSelectedPaths(prev => {
+  const toggleSingle = (setter: typeof setSelectedPaths, path: string) => {
+    setter(prev => {
       const next = new Set(prev)
-      if (next.has(path)) next.delete(path)
-      else next.add(path)
+      if (next.has(path)) next.delete(path); else next.add(path)
+      return next
+    })
+  }
+
+  const toggleDir = (setter: typeof setSelectedPaths, filePaths: string[], checked: boolean) => {
+    setter(prev => {
+      const next = new Set(prev)
+      for (const fp of filePaths) checked ? next.add(fp) : next.delete(fp)
       return next
     })
   }
@@ -140,11 +177,24 @@ export default function UploadPage({ onReviewCreated }: Props) {
       } else {
         // OCR workspace
         if (!ocrRepoPath.trim()) { setError('Please enter a repository path'); setLoading(false); return }
+        // Compute exclude patterns for OCR CLI (individual file paths, directory patterns don't work)
+        let excludeStr = ''
+        if (ocrFiles.length > 0 && ocrSelectedPaths.size < ocrFiles.length) {
+          const excluded = ocrFiles.filter(f => !ocrSelectedPaths.has(f))
+          // Individual file paths (directory patterns tested and don't work with OCR)
+          excludeStr = excluded.join(',')
+        }
         resp = await ocrReview({
           repo_path: ocrRepoPath,
           commit_hash: ocrCommit || undefined,
           from_ref: ocrFromRef || undefined,
           to_ref: ocrToRef || undefined,
+          description: description || undefined,
+          exclude: excludeStr || undefined,
+          mode: ocrIsScan ? 'scan' : 'review',
+          scan_path: scanPath || undefined,
+          max_tokens_budget: maxTokensBudget || undefined,
+          selected_paths: ocrFiles.length > 0 ? Array.from(ocrSelectedPaths) : undefined,
         })
       }
       onReviewCreated(resp.id)
@@ -222,15 +272,12 @@ export default function UploadPage({ onReviewCreated }: Props) {
                   </button>
                   <span className="git-file-selected">{selectedPaths.size} 个已选</span>
                 </div>
-                <div className="git-file-list">
-                  {gitFiles.map(path => (
-                    <div key={path} className={`git-file-item ${selectedPaths.has(path) ? 'selected' : ''}`}
-                      onClick={() => togglePath(path)}>
-                      <input type="checkbox" checked={selectedPaths.has(path)} readOnly />
-                      <span className="git-file-path">{path}</span>
-                    </div>
-                  ))}
-                </div>
+                <CheckboxTree
+                  files={gitFiles}
+                  selected={selectedPaths}
+                  onToggle={(path) => toggleSingle(setSelectedPaths, path)}
+                  onToggleDir={(dir, files, checked) => toggleDir(setSelectedPaths, files, checked)}
+                />
               </div>
             )}
           </div>
@@ -238,19 +285,63 @@ export default function UploadPage({ onReviewCreated }: Props) {
 
         {tab === 'ocr' && (
           <div className="form-group">
-            <input placeholder="本地仓库路径 (e.g. D:/my-project)" value={ocrRepoPath} onChange={e => setOcrRepoPath(e.target.value)} className="input wide" />
-            <div className="ocr-mode-selector" style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-              <button className={`btn small ${ocrMode === 'workspace' ? 'primary' : 'secondary'}`} onClick={() => { setOcrMode('workspace'); setOcrCommit(''); setOcrFromRef(''); setOcrToRef(''); }}>工作区变更</button>
-              <button className={`btn small ${ocrMode === 'commit' ? 'primary' : 'secondary'}`} onClick={() => { setOcrMode('commit'); setOcrFromRef(''); setOcrToRef(''); }}>指定 Commit</button>
-              <button className={`btn small ${ocrMode === 'branch' ? 'primary' : 'secondary'}`} onClick={() => { setOcrMode('branch'); setOcrCommit(''); }}>分支对比</button>
+            <input placeholder="本地仓库路径 (e.g. D:/my-project)" value={ocrRepoPath} onChange={e => { setOcrRepoPath(e.target.value); setOcrFiles([]); setOcrSelectedPaths(new Set()); setError('') }} className="input wide" />
+            <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <button className="btn secondary" onClick={fetchOcrTree} disabled={loadingOcrTree || !ocrRepoPath.trim()}
+                style={{ whiteSpace: 'nowrap', padding: '8px 16px' }}>
+                {loadingOcrTree ? '读取中...' : '📂 浏览目录'}
+              </button>
             </div>
-            {ocrMode === 'commit' && (
-              <input placeholder="Commit Hash" value={ocrCommit} onChange={e => setOcrCommit(e.target.value)} className="input" style={{ marginTop: 8 }} />
-            )}
-            {ocrMode === 'branch' && (
+
+            {/* Diff / Scan toggle */}
+            <div className="ocr-mode-selector" style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <button className={`btn small ${!ocrIsScan ? 'primary' : 'secondary'}`} onClick={() => setOcrIsScan(false)}>Diff 审查</button>
+              <button className={`btn small ${ocrIsScan ? 'primary' : 'secondary'}`} onClick={() => setOcrIsScan(true)}>全量扫描</button>
+            </div>
+
+            {!ocrIsScan ? (
+              <>
+                <div className="ocr-mode-selector" style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                  <button className={`btn small ${ocrMode === 'workspace' ? 'primary' : 'secondary'}`} onClick={() => { setOcrMode('workspace'); setOcrCommit(''); setOcrFromRef(''); setOcrToRef(''); }}>工作区变更</button>
+                  <button className={`btn small ${ocrMode === 'commit' ? 'primary' : 'secondary'}`} onClick={() => { setOcrMode('commit'); setOcrFromRef(''); setOcrToRef(''); }}>指定 Commit</button>
+                  <button className={`btn small ${ocrMode === 'branch' ? 'primary' : 'secondary'}`} onClick={() => { setOcrMode('branch'); setOcrCommit(''); }}>分支对比</button>
+                </div>
+                {ocrMode === 'commit' && (
+                  <input placeholder="Commit Hash" value={ocrCommit} onChange={e => setOcrCommit(e.target.value)} className="input" style={{ marginTop: 8 }} />
+                )}
+                {ocrMode === 'branch' && (
+                  <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <input placeholder="基准分支 (from)" value={ocrFromRef} onChange={e => setOcrFromRef(e.target.value)} className="input" />
+                    <input placeholder="目标分支 (to)" value={ocrToRef} onChange={e => setOcrToRef(e.target.value)} className="input" />
+                  </div>
+                )}
+              </>
+            ) : (
               <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-                <input placeholder="基准分支 (from)" value={ocrFromRef} onChange={e => setOcrFromRef(e.target.value)} className="input" />
-                <input placeholder="目标分支 (to)" value={ocrToRef} onChange={e => setOcrToRef(e.target.value)} className="input" />
+                <input placeholder="子目录 (可选, 如 frontend/src/ 或 backend/app/)" value={scanPath} onChange={e => setScanPath(e.target.value)} className="input" />
+                <input placeholder="Token 预算上限 (可选, 如 500000)" value={maxTokensBudget || ''} onChange={e => setMaxTokensBudget(parseInt(e.target.value) || 0)} className="input" style={{ maxWidth: 200 }} />
+              </div>
+            )}
+
+            {ocrFiles.length > 0 && (
+              <div className="git-file-browser" style={{ marginTop: 8 }}>
+                <div className="git-file-browser-header">
+                  <span className="git-file-count">共 {ocrFiles.length} 个文件</span>
+                  <button className="btn secondary small"
+                    onClick={() => {
+                      if (ocrSelectedPaths.size === ocrFiles.length) setOcrSelectedPaths(new Set())
+                      else setOcrSelectedPaths(new Set(ocrFiles))
+                    }}>
+                    {ocrSelectedPaths.size === ocrFiles.length ? '取消全选' : '全选'}
+                  </button>
+                  <span className="git-file-selected">{ocrSelectedPaths.size} 个已选</span>
+                </div>
+                <CheckboxTree
+                  files={ocrFiles}
+                  selected={ocrSelectedPaths}
+                  onToggle={(path) => toggleSingle(setOcrSelectedPaths, path)}
+                  onToggleDir={(dir, files, checked) => toggleDir(setOcrSelectedPaths, files, checked)}
+                />
               </div>
             )}
           </div>
@@ -299,40 +390,37 @@ export default function UploadPage({ onReviewCreated }: Props) {
         />
       </div>
 
-      {/* Context file attachments */}
-      <div className="compare-option" style={{ marginBottom: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <label style={{ fontSize: 13, color: '#94a3b8', cursor: 'pointer' }}>
-            📎 上传附件
-            <input
-              type="file"
-              multiple
-              onChange={handleContextFileUpload}
-              style={{ display: 'none' }}
-              disabled={uploadingCtx}
-            />
-          </label>
-          {uploadingCtx && <span style={{ fontSize: 12, color: '#64748b' }}>上传中...</span>}
-        </div>
-        {contextFiles.length > 0 && (
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-            {contextFiles.map(f => (
-              <span key={f.file_id} style={{
-                display: 'inline-flex', alignItems: 'center', gap: 4,
-                background: '#1e3a5f', color: '#93c5fd', fontSize: 12,
-                padding: '3px 8px', borderRadius: 4,
-              }}>
-                {f.filename} ({(f.size / 1024).toFixed(1)}KB)
-                <span onClick={() => removeContextFile(f.file_id)}
-                  style={{ cursor: 'pointer', marginLeft: 2, color: '#fca5a5' }}>✕</span>
-              </span>
-            ))}
+      {/* Context file attachments (not for OCR — OCR controls its own LLM) */}
+      {tab !== 'ocr' && (
+        <div className="compare-option" style={{ marginBottom: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <label style={{ fontSize: 13, color: '#94a3b8', cursor: 'pointer' }}>
+              📎 上传附件
+              <input type="file" multiple onChange={handleContextFileUpload}
+                style={{ display: 'none' }} disabled={uploadingCtx} />
+            </label>
+            {uploadingCtx && <span style={{ fontSize: 12, color: '#64748b' }}>上传中...</span>}
           </div>
-        )}
-      </div>
+          {contextFiles.length > 0 && (
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
+              {contextFiles.map(f => (
+                <span key={f.file_id} style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 4,
+                  background: '#1e3a5f', color: '#93c5fd', fontSize: 12,
+                  padding: '3px 8px', borderRadius: 4,
+                }}>
+                  {f.filename} ({(f.size / 1024).toFixed(1)}KB)
+                  <span onClick={() => removeContextFile(f.file_id)}
+                    style={{ cursor: 'pointer', marginLeft: 2, color: '#fca5a5' }}>✕</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
-      {/* Model selector */}
-      {modelPresets.length > 0 && (
+      {/* Model selector (not for OCR — OCR uses its own model) */}
+      {modelPresets.length > 0 && tab !== 'ocr' && (
         <div className="compare-option" style={{ marginBottom: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <label style={{ fontSize: 14, color: '#e2e8f0', whiteSpace: 'nowrap' }}>API 模型：</label>

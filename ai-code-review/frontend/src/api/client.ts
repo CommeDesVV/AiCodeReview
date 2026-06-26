@@ -251,6 +251,12 @@ export async function ocrReview(data: {
   commit_hash?: string;
   from_ref?: string;
   to_ref?: string;
+  description?: string;
+  exclude?: string;
+  mode?: string;
+  scan_path?: string;
+  max_tokens_budget?: number;
+  selected_paths?: string[];
 }): Promise<ReviewResponse> {
   return request('/review/ocr', {
     method: 'POST',

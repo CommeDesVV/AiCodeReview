@@ -83,6 +83,18 @@ def _truncate(text: str, max_len: int) -> str:
     return text[: max_len - 3] + "..."
 
 
+def _format_code_snippet(existing_code: str | None, start_line: int) -> str | None:
+    """Format existing_code with line numbers, matching normal review style."""
+    if not existing_code:
+        return None
+    lines = existing_code.splitlines()
+    result = []
+    for i, line in enumerate(lines):
+        ln = start_line + i
+        result.append(f" > {ln}: {line}")
+    return "\n".join(result)
+
+
 def convert_ocr_result(ocr_json: dict, session_id: str) -> list[FindingOut]:
     """Convert OCR JSON output to a list of FindingOut."""
     comments = ocr_json.get("comments")
@@ -97,22 +109,29 @@ def convert_ocr_result(ocr_json: dict, session_id: str) -> list[FindingOut]:
         path: str = c.get("path", "unknown")
         content: str = c.get("content", "")
         title = _truncate(content.split("\n")[0], 100)
+        # If description starts with same text as title, strip it to avoid duplication
         description = _truncate(content, 1000)
+        if description.startswith(title):
+            description = description[len(title):].strip()
+            if not description:
+                description = _truncate(content, 1000)  # fallback: use full content
         suggested_fix = c.get("suggestion_code")
         severity, category = _infer_severity_and_category(content)
+        start_line = c.get("start_line", 0)
+        code_snippet = _format_code_snippet(c.get("existing_code"), start_line)
 
         results.append(FindingOut(
             id="",  # assigned by DB
             session_id=session_id,
             file_path=path,
-            line_start=c.get("start_line", 0),
+            line_start=start_line,
             line_end=c.get("end_line", 0),
             severity=severity,
             category=category,
             title=title,
             description=description,
             suggested_fix=suggested_fix,
-            code_snippet=c.get("existing_code"),
+            code_snippet=code_snippet,
             status="pending",
             human_note=None,
             created_at=now,

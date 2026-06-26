@@ -246,12 +246,28 @@ export async function getGitTree(git_url: string, git_branch?: string): Promise<
   });
 }
 
+export async function ocrReview(data: {
+  repo_path: string;
+  commit_hash?: string;
+  from_ref?: string;
+  to_ref?: string;
+}): Promise<ReviewResponse> {
+  return request('/review/ocr', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
 export async function listReviewUsers(): Promise<{ current_user_id: string; users: { id: string; username: string; role: string }[] }> {
   return request('/review/users');
 }
 
 export async function retryReview(sessionId: string): Promise<ReviewResponse> {
   return request(`/review/${sessionId}/retry`, { method: 'POST' });
+}
+
+export async function cancelReview(sessionId: string): Promise<{ ok: boolean }> {
+  return request(`/review/${sessionId}/cancel`, { method: 'POST' });
 }
 
 export async function notifyWebhook(sessionId: string): Promise<{ ok: boolean }> {

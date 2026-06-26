@@ -13,6 +13,7 @@ from app.services.prepare import (
     prepare_from_git,
     prepare_from_paste,
     prepare_from_upload,
+    prepare_from_workspace,
 )
 from app.services.prompt_builder import build_review_messages
 
@@ -44,11 +45,7 @@ def _check_timeout(start: float, timeout_sec: int) -> None:
         )
 
 
-_SEVERITY_ORDER = {
-    Severity.critical: 0,
-    Severity.high: 1,
-    Severity.medium: 2,
-}
+from app.models import SEVERITY_ORDER as _SEVERITY_MAP
 
 
 def _calc_cost(input_tokens: int, output_tokens: int, model: str = "claude-sonnet-4-20250514") -> float:
@@ -222,6 +219,15 @@ def run_review(session_id: str, source_type: str, payload: dict):
                 payload.get("git_url", ""), payload.get("git_branch"),
                 incremental=payload.get("incremental", True),
                 selected_paths=payload.get("selected_paths") or None,
+                commit_hash=payload.get("commit_hash") or None,
+                from_ref=payload.get("from_ref") or None,
+                to_ref=payload.get("to_ref") or None,
+            )
+        elif st == SourceType.workspace:
+            _check_timeout(start_time, timeout_sec)
+            diff = prepare_from_workspace(
+                payload.get("repo_path", ""),
+                selected_paths=payload.get("selected_paths") or None,
             )
         else:
             raise ValueError(f"Unknown source type: {st}")
@@ -346,7 +352,7 @@ def run_review(session_id: str, source_type: str, payload: dict):
                 line_start=f.line_start,
                 line_end=f.line_end,
                 severity=f.severity.value,
-                severity_order=_SEVERITY_ORDER.get(f.severity, 99),
+                severity_order=_SEVERITY_MAP.get(f.severity.value, 99),
                 category=f.category.value,
                 title=f.title,
                 description=f.description,

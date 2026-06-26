@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import DiffSection from '../components/DiffSection'
 import FileTree from '../components/FileTree'
-import { FindingOut, ReviewDetail, getReview, updateFinding, retryReview, notifyWebhook } from '../api/client'
+import { FindingOut, ReviewDetail, getReview, updateFinding, retryReview, cancelReview, notifyWebhook } from '../api/client'
 
 interface Props {
   sessionId: string
@@ -86,6 +86,16 @@ export default function ReviewPage({ sessionId, onBack }: Props) {
     await refresh()
   }
 
+  const handleCancel = async () => {
+    if (!confirm('确定取消本次审查？')) return
+    try {
+      await cancelReview(sessionId)
+      await refresh()
+    } catch (e: any) {
+      alert('取消失败: ' + e.message)
+    }
+  }
+
   const handleNotify = async () => {
     setNotifying(true)
     try {
@@ -143,6 +153,11 @@ export default function ReviewPage({ sessionId, onBack }: Props) {
               <button className="btn secondary" onClick={() => exportReview(sessionId, 'json')}>JSON</button>
               <button className="btn secondary" onClick={() => exportReview(sessionId, 'pdf')}>PDF</button>
             </div>
+          )}
+          {isProcessing && (
+            <button className="btn secondary" onClick={handleCancel} style={{ borderColor: '#dc2626', color: '#dc2626' }}>
+              Cancel
+            </button>
           )}
           <button className="btn secondary" onClick={onBack}>Back</button>
         </div>

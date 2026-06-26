@@ -12,6 +12,7 @@ class SourceType(str, Enum):
     upload = "upload"
     git = "git"
     webhook = "webhook"
+    workspace = "workspace"
 
 
 class ReviewStatus(str, Enum):
@@ -32,6 +33,13 @@ class Severity(str, Enum):
     critical = "严重"
     high = "一般"
     medium = "建议"
+
+# Shared severity ordering (lower = more severe), used across tasks
+SEVERITY_ORDER: dict[str, int] = {
+    Severity.critical.value: 0,
+    Severity.high.value: 1,
+    Severity.medium.value: 2,
+}
 
 
 class Category(str, Enum):
@@ -106,8 +114,12 @@ class ReviewRequest(BaseModel):
     git_url: Optional[str] = None
     git_branch: Optional[str] = None
     filename: Optional[str] = None
+    repo_path: str = ""
     parent_session_id: Optional[str] = None
     incremental: bool = False
+    commit_hash: str = ""
+    from_ref: str = ""
+    to_ref: str = ""
     description: str = ""  # #2: user's problem description / context for the review
     model_preset: str = ""  # #5: empty = use server default, otherwise preset id
     context_file_ids: list[str] = []  # file IDs from POST /context-files

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { createReview, uploadFile, listReviews, listModels, uploadContextFiles, getGitTree, ReviewListItem, ModelPreset, ContextFileResult } from '../api/client'
+import { createReview, uploadFile, listReviews, listModels, uploadContextFiles, getGitTree, ocrReview, ReviewListItem, ModelPreset, ContextFileResult } from '../api/client'
 
-type Tab = 'paste' | 'upload' | 'git'
+type Tab = 'paste' | 'upload' | 'git' | 'ocr'
 
 interface Props {
   onReviewCreated: (id: string) => void
@@ -24,6 +24,13 @@ export default function UploadPage({ onReviewCreated }: Props) {
   const [gitFiles, setGitFiles] = useState<string[]>([])
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set())
   const [loadingTree, setLoadingTree] = useState(false)
+
+  // OCR workspace
+  const [ocrRepoPath, setOcrRepoPath] = useState('')
+  const [ocrCommit, setOcrCommit] = useState('')
+  const [ocrFromRef, setOcrFromRef] = useState('')
+  const [ocrToRef, setOcrToRef] = useState('')
+  const [ocrMode, setOcrMode] = useState<'workspace' | 'commit' | 'branch'>('workspace')
 
   const fetchGitTree = async () => {
     if (!gitUrl.trim()) return
@@ -122,7 +129,7 @@ export default function UploadPage({ onReviewCreated }: Props) {
         if (!file) { setError('Please select a file'); setLoading(false); return }
         const pid = enableCompare && parentId ? parentId : undefined
         resp = await uploadFile(file, pid, description, selectedModel)
-      } else {
+      } else if (tab === 'git') {
         if (!gitUrl.trim()) { setError('Please enter a Git URL'); setLoading(false); return }
         // Auto-compare: find last completed git review for the same repo
         const prev = recentReviews
@@ -130,6 +137,15 @@ export default function UploadPage({ onReviewCreated }: Props) {
           .sort((a, b) => new Date(b.created_at + 'Z').getTime() - new Date(a.created_at + 'Z').getTime())[0]
         if (prev) parentOpt = { parent_session_id: prev.id }
         resp = await createReview({ source_type: 'git', git_url: gitUrl, git_branch: gitBranch || undefined, ...parentOpt, ...opts, ...extras })
+      } else {
+        // OCR workspace
+        if (!ocrRepoPath.trim()) { setError('Please enter a repository path'); setLoading(false); return }
+        resp = await ocrReview({
+          repo_path: ocrRepoPath,
+          commit_hash: ocrCommit || undefined,
+          from_ref: ocrFromRef || undefined,
+          to_ref: ocrToRef || undefined,
+        })
       }
       onReviewCreated(resp.id)
     } catch (e: any) {
@@ -157,6 +173,9 @@ export default function UploadPage({ onReviewCreated }: Props) {
         </button>
         <button className={`tab ${tab === 'git' ? 'active' : ''}`} onClick={() => setTab('git')}>
           Git Repository
+        </button>
+        <button className={`tab ${tab === 'ocr' ? 'active' : ''}`} onClick={() => setTab('ocr')}>
+          OCR (Local)
         </button>
       </div>
 
@@ -216,6 +235,26 @@ export default function UploadPage({ onReviewCreated }: Props) {
             )}
           </div>
         )}
+
+        {tab === 'ocr' && (
+          <div className="form-group">
+            <input placeholder="本地仓库路径 (e.g. D:/my-project)" value={ocrRepoPath} onChange={e => setOcrRepoPath(e.target.value)} className="input wide" />
+            <div className="ocr-mode-selector" style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+              <button className={`btn small ${ocrMode === 'workspace' ? 'primary' : 'secondary'}`} onClick={() => { setOcrMode('workspace'); setOcrCommit(''); setOcrFromRef(''); setOcrToRef(''); }}>工作区变更</button>
+              <button className={`btn small ${ocrMode === 'commit' ? 'primary' : 'secondary'}`} onClick={() => { setOcrMode('commit'); setOcrFromRef(''); setOcrToRef(''); }}>指定 Commit</button>
+              <button className={`btn small ${ocrMode === 'branch' ? 'primary' : 'secondary'}`} onClick={() => { setOcrMode('branch'); setOcrCommit(''); }}>分支对比</button>
+            </div>
+            {ocrMode === 'commit' && (
+              <input placeholder="Commit Hash" value={ocrCommit} onChange={e => setOcrCommit(e.target.value)} className="input" style={{ marginTop: 8 }} />
+            )}
+            {ocrMode === 'branch' && (
+              <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                <input placeholder="基准分支 (from)" value={ocrFromRef} onChange={e => setOcrFromRef(e.target.value)} className="input" />
+                <input placeholder="目标分支 (to)" value={ocrToRef} onChange={e => setOcrToRef(e.target.value)} className="input" />
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Full scan toggle (Git only — default is incremental diff like CodeRabbit) */}
@@ -229,7 +268,7 @@ export default function UploadPage({ onReviewCreated }: Props) {
       )}
 
       {/* Parent review selector (Paste / Upload only — Git auto-compares) */}
-      {tab !== 'git' && completed.length > 0 && (
+      {tab !== 'git' && tab !== 'ocr' && completed.length > 0 && (
         <div className="compare-option">
           <label className="compare-checkbox">
             <input type="checkbox" checked={enableCompare} onChange={e => setEnableCompare(e.target.checked)} />

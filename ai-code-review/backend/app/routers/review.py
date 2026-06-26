@@ -125,7 +125,9 @@ def create_review(
     if req.source_type == SourceType.paste:
         meta.update({"content": req.content, "language": req.language, "filename": req.filename})
     elif req.source_type == SourceType.git:
-        meta.update({"git_url": req.git_url, "git_branch": req.git_branch})
+        meta.update({"git_url": req.git_url, "git_branch": req.git_branch, "commit_hash": req.commit_hash, "from_ref": req.from_ref, "to_ref": req.to_ref})
+    elif req.source_type == SourceType.workspace:
+        meta.update({"repo_path": req.repo_path})
 
     session.request_payload = json.dumps(meta, ensure_ascii=False)
 
@@ -139,6 +141,10 @@ def create_review(
         "filename": req.filename,
         "git_url": req.git_url,
         "git_branch": req.git_branch,
+        "commit_hash": req.commit_hash,
+        "from_ref": req.from_ref,
+        "to_ref": req.to_ref,
+        "repo_path": req.repo_path,
         "incremental": req.incremental,
         "model_preset": req.model_preset,
         "description": req.description,
@@ -369,7 +375,9 @@ def retry_review(session_id: str, request: Request, db: Session = Depends(get_db
     if st == SourceType.paste:
         payload.update({"content": meta.get("content", ""), "language": meta.get("language"), "filename": meta.get("filename")})
     elif st == SourceType.git:
-        payload.update({"git_url": meta.get("git_url", ""), "git_branch": meta.get("git_branch")})
+        payload.update({"git_url": meta.get("git_url", ""), "git_branch": meta.get("git_branch"), "commit_hash": meta.get("commit_hash", ""), "from_ref": meta.get("from_ref", ""), "to_ref": meta.get("to_ref", "")})
+    elif st == SourceType.workspace:
+        payload.update({"repo_path": meta.get("repo_path", "")})
 
     _exec().submit(session.id, run_review, session.id, session.source_type, payload)
 

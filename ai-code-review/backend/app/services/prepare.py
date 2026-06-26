@@ -27,6 +27,8 @@ _GENERATED_PATTERNS = [
     re.compile(r"dist/"),
     re.compile(r"build/"),
     re.compile(r"target/"),
+    re.compile(r"test_Code_origin/"),
+    re.compile(r"test_Code/"),
 ]
 
 _EXTENSION_LANGUAGE_MAP = {
@@ -169,7 +171,17 @@ def prepare_from_upload(file_bytes: bytes, filename: str) -> CodeDiff:
 
 def list_git_files(url: str, branch: str | None = None) -> list[str]:
     """Clone a repo (shallow) and return sorted source file paths (no content read)."""
-    import tempfile
+    url = url.replace("\\", "/")
+    # Resolve local path to git working tree root
+    if "://" not in url and not url.startswith("git@"):
+        try:
+            # rev-parse --show-toplevel works for both regular and bare repos
+            top = subprocess.run(["git", "-C", url, "rev-parse", "--show-toplevel"],
+                                 capture_output=True, text=True, timeout=10)
+            if top.returncode == 0:
+                url = top.stdout.strip()
+        except Exception:
+            pass
     with tempfile.TemporaryDirectory(prefix="code-review-") as tmp:
         clone_cmd = ["git", "clone", "--depth", "1"]
         if branch:
@@ -256,32 +268,165 @@ def _parse_diff_output(diff_text: str, repo_path: str) -> list[FileDiff]:
     return files
 
 
-def prepare_from_git(url: str, branch: str | None = None, incremental: bool = True, selected_paths: list[str] | None = None) -> CodeDiff:
+def _git_clone(url: str, tmp: str, branch: str | None = None, depth: int | None = 1):
+    """Clone a git repo into tmp directory. Default shallow clone."""
+    clone_cmd = ["git", "clone"]
+    if depth:
+        clone_cmd += ["--depth", str(depth)]
+    if branch:
+        clone_cmd += ["--branch", branch]
+    clone_cmd += [url, tmp]
+    r = subprocess.run(clone_cmd, capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        raise RuntimeError(f"Git clone failed (exit {r.returncode}): {r.stderr.strip()}")
+
+
+def _git_diff(tmp: str, ref: str = "HEAD") -> list[FileDiff]:
+    """Run git show/diff for a ref and parse output.
+
+    Supports single ref (git show) and range ``A..B`` (git diff).
+    Falls back to ``git diff --root`` if ``git show`` returns empty
+    (e.g. initial commit with no parent).
+    """
+    if ".." in ref:
+        r = subprocess.run(
+            ["git", "-C", tmp, "diff", "--unified=5", ref],
+            capture_output=True, text=True, timeout=30,
+        )
+        return _parse_diff_output(r.stdout.strip(), tmp)
+
+    r = subprocess.run(
+        ["git", "-C", tmp, "show", "--format=", "--unified=5", ref],
+        capture_output=True, text=True, timeout=30,
+    )
+    diff_text = r.stdout.strip()
+    if not diff_text:
+        # Initial commit: show all files against empty tree
+        r = subprocess.run(
+            ["git", "-C", tmp, "diff", "--unified=5", "--root", ref],
+            capture_output=True, text=True, timeout=30,
+        )
+        diff_text = r.stdout.strip()
+    return _parse_diff_output(diff_text, tmp)
+
+
+def prepare_from_git(
+    url: str,
+    branch: str | None = None,
+    incremental: bool = True,
+    selected_paths: list[str] | None = None,
+    commit_hash: str | None = None,
+    from_ref: str | None = None,
+    to_ref: str | None = None,
+) -> CodeDiff:
+    # Normalize Windows paths (d:\path → d:/path) for git clone
+    url = url.replace("\\", "/")
+    # For local paths, resolve to git working tree root
+    if "://" not in url and not url.startswith("git@"):
+        try:
+            top = subprocess.run(["git", "-C", url, "rev-parse", "--show-toplevel"],
+                                 capture_output=True, text=True, timeout=10)
+            if top.returncode == 0:
+                url = top.stdout.strip()
+        except Exception:
+            pass
+
     with tempfile.TemporaryDirectory(prefix="code-review-") as tmp:
-        clone_cmd = ["git", "clone", "--depth", "1"]
-        if branch:
-            clone_cmd += ["--branch", branch]
-        clone_cmd += [url, tmp]
+        # ── Mode 1: Specific commit ──────────────────────────
+        if commit_hash:
+            subprocess.run(["git", "init", tmp], check=True, capture_output=True)
+            subprocess.run(["git", "-C", tmp, "remote", "add", "origin", url],
+                           check=True, capture_output=True)
+            fetch_cmd = ["git", "-C", tmp, "fetch", "--depth", "1", "origin", commit_hash]
+            subprocess.run(fetch_cmd, check=True, capture_output=True, timeout=120)
+            subprocess.run(["git", "-C", tmp, "checkout", "FETCH_HEAD"],
+                           check=True, capture_output=True)
+            diff_files = _git_diff(tmp)
 
-        clone_result = subprocess.run(clone_cmd, capture_output=True, text=True, timeout=120)
-        if clone_result.returncode != 0:
-            raise RuntimeError(
-                f"Git clone failed (exit {clone_result.returncode}): {clone_result.stderr.strip()}"
+        # ── Mode 2: Branch comparison ────────────────────────
+        elif from_ref and to_ref:
+            _git_clone(url, tmp, branch=branch, depth=None)  # full clone
+            mb_r = subprocess.run(
+                ["git", "-C", tmp, "merge-base", from_ref, to_ref],
+                capture_output=True, text=True, timeout=30,
             )
+            if mb_r.returncode != 0:
+                raise RuntimeError(
+                    f"Cannot find merge-base between {from_ref} and {to_ref}"
+                )
+            merge_base = mb_r.stdout.strip()
+            diff_files = _git_diff(tmp, ref=f"{merge_base}..{to_ref}")
 
-        if incremental:
-            # Show only changes from the last commit (works with depth 1 clones too)
-            diff_cmd = ["git", "-C", tmp, "show", "--format=", "--unified=5", "HEAD"]
-            diff_result = subprocess.run(diff_cmd, capture_output=True, text=True, timeout=30)
-            diff_text = diff_result.stdout.strip()
-            diff_files = _parse_diff_output(diff_text, tmp)
+        # ── Mode 3: Default (incremental or full) ────────────
         else:
-            # Full review: walk all source files
-            diff_files = _scan_repo_files(tmp, selected_paths=selected_paths)
+            _git_clone(url, tmp, branch=branch, depth=1)
+            if incremental:
+                diff_files = _git_diff(tmp)
+            else:
+                diff_files = _scan_repo_files(tmp, selected_paths=selected_paths)
 
         total_ins = sum(f.insertions for f in diff_files)
         total_del = sum(f.deletions for f in diff_files)
         return CodeDiff(files=diff_files, total_insertions=total_ins, total_deletions=total_del, source=SourceType.git)
+
+
+def prepare_from_workspace(repo_path: str, selected_paths: list[str] | None = None) -> CodeDiff:
+    """Review local uncommitted changes: staged + unstaged + untracked."""
+    repo_path = repo_path.replace("\\", "/")
+
+    # Validate it's a git repo
+    r = subprocess.run(
+        ["git", "-C", repo_path, "rev-parse", "--git-dir"],
+        capture_output=True, text=True, timeout=10,
+    )
+    if r.returncode != 0:
+        raise ValueError(f"不是有效的 git 仓库: {repo_path}")
+
+    # All changes against HEAD (staged + unstaged combined)
+    r1 = subprocess.run(
+        ["git", "-C", repo_path, "diff", "HEAD"],
+        capture_output=True, text=True, timeout=30,
+    )
+    changed_files: dict[str, FileDiff] = {}
+    if r1.stdout.strip():
+        for f in _parse_diff_output(r1.stdout, repo_path):
+            if selected_paths is None or f.path in selected_paths:
+                changed_files[f.path] = f
+
+    # Untracked new files
+    r2 = subprocess.run(
+        ["git", "-C", repo_path, "ls-files", "--others", "--exclude-standard"],
+        capture_output=True, text=True, timeout=30,
+    )
+    for path in r2.stdout.strip().splitlines():
+        if not path:
+            continue
+        rel_path = path.replace("\\", "/")
+        if rel_path in changed_files:
+            continue
+        if should_ignore(rel_path):
+            continue
+        if selected_paths is not None and rel_path not in selected_paths:
+            continue
+        full_path = os.path.join(repo_path, rel_path)
+        try:
+            with open(full_path, "r", encoding="utf-8", errors="replace") as f:
+                content = f.read()
+        except Exception:
+            continue
+        lang = detect_language(rel_path)
+        lines = content.splitlines()
+        changed_files[rel_path] = FileDiff(
+            path=rel_path, change_type=ChangeType.added, language=lang,
+            diff_text="", source_lines=content,
+            insertions=len(lines), deletions=0,
+        )
+
+    merged = list(changed_files.values())
+    total_ins = sum(f.insertions for f in merged)
+    total_del = sum(f.deletions for f in merged)
+
+    return CodeDiff(files=merged, total_insertions=total_ins, total_deletions=total_del, source=SourceType.workspace)
 
 
 def _get_default_branch(repo_path: str) -> str:

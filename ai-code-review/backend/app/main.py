@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.database import Base, engine, SessionLocal
 from app.db_models import ReviewSession
-from app.routers import admin, auth_router, ignored_rules, review, rules, stats, webhook
+from app.routers import admin, auth_router, ignored_rules, ocr_review, review, rules, stats, webhook
 from app.services.rate_limiter import RateLimiter
 from app.tasks.executor import ReviewExecutor, review_executor as _exec_global
 from app.routers.ws import router as ws_router
@@ -109,6 +109,7 @@ app.add_middleware(
 app.include_router(admin.router)
 app.include_router(auth_router.router)
 app.include_router(ignored_rules.router)
+app.include_router(ocr_review.router)
 app.include_router(review.router)
 app.include_router(rules.router)
 app.include_router(stats.router)

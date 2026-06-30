@@ -2,170 +2,99 @@ import { useState } from 'react'
 
 type Platform = 'github' | 'gitee' | 'gitlab'
 
-const yamls: Record<Platform, string[]> = {
-  github: [
-    'name: AI Code Review',
-    'on:',
-    '  pull_request_target:',
-    '    types: [opened, synchronize]',
-    'permissions:',
-    '  contents: read',
-    '  pull-requests: write',
-    'jobs:',
-    '  code-review:',
-    '    runs-on: ubuntu-latest',
-    '    steps:',
-    '      - name: Call review API',
-    '        run: |',
-    '          curl -s -X POST "${{ secrets.REVIEW_API_URL }}/review/ci" \\',
-    '            -H "Authorization: Bearer ${{ secrets.REVIEW_TOKEN }}" \\',
-    '            -H "Content-Type: application/json" \\',
-    '            -d \'{',
-    '              "git_url": "https://github.com/${{ github.repository }}",',
-    '              "from_ref": "origin/${{ github.base_ref }}",',
-    '              "to_ref": "${{ github.head_sha }}"',
-    '            }\' > /tmp/review-result.json',
-  ],
-  gitee: [
-    'name: AI Code Review',
-    'on:',
-    '  pull_request:',
-    '    types: [opened, synchronize]',
-    'jobs:',
-    '  code-review:',
-    '    runs-on: ubuntu-latest',
-    '    steps:',
-    '      - uses: actions/checkout@v4',
-    '        with:',
-    '          fetch-depth: 0',
-    '      - name: Call review API',
-    '        run: |',
-    '          curl -s -X POST "${{ secrets.REVIEW_API_URL }}/review/ci" \\',
-    '            -H "Authorization: Bearer ${{ secrets.REVIEW_TOKEN }}" \\',
-    '            -H "Content-Type: application/json" \\',
-    '            -d \'{',
-    '              "git_url": "https://gitee.com/${{ gitee.repository }}",',
-    '              "from_ref": "origin/${{ gitee.base_ref }}",',
-    '              "to_ref": "${{ gitee.head_sha }}"',
-    '            }\' > /tmp/review-result.json',
-  ],
-  gitlab: [
-    'review:',
-    '  stage: test',
-    '  only:',
-    '    - merge_requests',
-    '  script:',
-    '    - curl -s -X POST "$REVIEW_API_URL/review/ci" \\',
-    '        -H "Authorization: Bearer $REVIEW_TOKEN" \\',
-    '        -H "Content-Type: application/json" \\',
-    '        -d \'{',
-    '          "git_url": "$CI_PROJECT_URL",',
-    '          "from_ref": "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME",',
-    '          "to_ref": "$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA"',
-    '        }\' > /tmp/review-result.json',
-  ],
-}
-
-const platformNames: Record<Platform, string> = {
-  github: 'GitHub',
-  gitee: 'Gitee',
-  gitlab: 'GitLab',
-}
-
-const workflowPaths: Record<Platform, string> = {
-  github: '.github/workflows/review.yml',
-  gitee: '.gitee/workflows/review.yml',
-  gitlab: '.gitlab-ci.yml（添加到现有文件）',
-}
-
-const secretNotes: Record<Platform, string> = {
-  github: '在仓库 Settings → Secrets and variables → Actions 中添加：',
-  gitee: '在仓库 Settings → Secrets and variables → Actions 中添加：',
-  gitlab: '在仓库 Settings → CI/CD → Variables 中添加：',
-}
-
-const secrets: Record<Platform, { name: string; value: string }[]> = {
-  github: [
-    { name: 'REVIEW_API_URL', value: `${window.location.origin}/api` },
-    { name: 'REVIEW_TOKEN', value: '步骤 1 复制的 Token' },
-  ],
-  gitee: [
-    { name: 'REVIEW_API_URL', value: `${window.location.origin}/api` },
-    { name: 'REVIEW_TOKEN', value: '步骤 1 复制的 Token' },
-  ],
-  gitlab: [
-    { name: 'REVIEW_API_URL', value: `${window.location.origin}/api` },
-    { name: 'REVIEW_TOKEN', value: '步骤 1 复制的 Token' },
-  ],
+const configs: Record<Platform, {
+  name: string
+  webhookUrl: string
+  settingsPath: string
+  extraNote: string
+}> = {
+  github: {
+    name: 'GitHub',
+    webhookUrl: `${window.location.origin}/api/webhook/github`,
+    settingsPath: '仓库 Settings → Webhooks → Add webhook',
+    extraNote: 'Content type 选 application/json，Events 勾选 "Pull requests"。',
+  },
+  gitee: {
+    name: 'Gitee',
+    webhookUrl: `${window.location.origin}/api/webhook/gitee`,
+    settingsPath: '仓库 → 管理 → WebHooks → 添加 webhook',
+    extraNote: '勾选 PR 相关事件（打开、同步、更新等）。',
+  },
+  gitlab: {
+    name: 'GitLab',
+    webhookUrl: `${window.location.origin}/api/webhook/gitlab`,
+    settingsPath: '仓库 → Settings → Webhooks → Add webhook',
+    extraNote: 'Trigger 勾选 "Merge request events"。',
+  },
 }
 
 export default function CicdPage() {
   const [platform, setPlatform] = useState<Platform>('github')
-  const [copied, setCopied] = useState(false)
+  const [copiedToken, setCopiedToken] = useState(false)
+  const [copiedUrl, setCopiedUrl] = useState(false)
   const token = localStorage.getItem('review_token') || ''
-
-  const copyToken = () => {
-    navigator.clipboard.writeText(token)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
+  const cfg = configs[platform]
 
   return (
     <div className="page">
       <h2>CI/CD 集成配置</h2>
       <p className="cicd-desc">
-        配置后，每次提 PR/MR 会自动触发代码审查，结果直接回写到行内评论。
+        配置 Webhook 后，每次提 PR/MR 自动触发审查，无需复制 YAML 文件。
       </p>
 
       <div className="cicd-section">
-        <h3>步骤 0：选择代码托管平台</h3>
+        <h3>选择代码托管平台</h3>
         <div style={{ display: 'flex', gap: 8 }}>
-          {(['github', 'gitee', 'gitlab'] as const).map(p => (
+          {(Object.keys(configs) as Platform[]).map(p => (
             <button key={p} className={`btn small ${platform === p ? 'primary' : 'secondary'}`}
-              onClick={() => setPlatform(p)}>{platformNames[p]}</button>
+              onClick={() => setPlatform(p)}>{configs[p].name}</button>
           ))}
         </div>
       </div>
 
       <div className="cicd-section">
-        <h3>步骤 1：复制 API Token（JWT 登录凭证）</h3>
-        <p>用于 CI 调用 API 时验证身份。LLM 费用走平台，无需另外配置 API Key。</p>
+        <h3>步骤 1：复制 API Token</h3>
+        <p>用于 Webhook 验证身份。LLM 费用走平台。</p>
         <div className="cicd-token-row">
-          <input className="input cicd-token-input" value={token} readOnly type="text"
+          <input className="input cicd-token-input" value={token} readOnly
             onClick={e => (e.target as HTMLInputElement).select()} />
-          <button className="btn primary" onClick={copyToken}>
-            {copied ? '已复制' : '复制 Token'}
-          </button>
+          <button className="btn primary" onClick={() => {
+            navigator.clipboard.writeText(token)
+            setCopiedToken(true)
+            setTimeout(() => setCopiedToken(false), 2000)
+          }}>{copiedToken ? '已复制' : '复制 Token'}</button>
         </div>
       </div>
 
       <div className="cicd-section">
-        <h3>步骤 2：配置 {platformNames[platform]} Secrets</h3>
-        <p>{secretNotes[platform]}</p>
-        <table className="cicd-table">
-          <thead>
-            <tr><th>Secret</th><th>值</th></tr>
-          </thead>
-          <tbody>
-            {secrets[platform].map(s => (
-              <tr key={s.name}>
-                <td><code>{s.name}</code></td>
-                <td>{s.value}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <h3>步骤 2：复制 Webhook URL</h3>
+        <div className="cicd-token-row">
+          <input className="input cicd-token-input" value={cfg.webhookUrl} readOnly
+            onClick={e => (e.target as HTMLInputElement).select()} />
+          <button className="btn primary" onClick={() => {
+            navigator.clipboard.writeText(cfg.webhookUrl)
+            setCopiedUrl(true)
+            setTimeout(() => setCopiedUrl(false), 2000)
+          }}>{copiedUrl ? '已复制' : '复制 URL'}</button>
+        </div>
       </div>
 
       <div className="cicd-section">
-        <h3>步骤 3：添加 Workflow 文件</h3>
-        <p>在仓库根目录创建 <code>{workflowPaths[platform]}</code>：</p>
-        <pre className="cicd-yaml">{yamls[platform].join('\n')}</pre>
+        <h3>步骤 3：在 {cfg.name} 配置 Webhook</h3>
+        <p>进入 {cfg.settingsPath}：</p>
+        <table className="cicd-table">
+          <thead><tr><th>字段</th><th>值</th></tr></thead>
+          <tbody>
+            <tr><td>URL</td><td><code>{cfg.webhookUrl}</code></td></tr>
+            <tr><td>Secret / 密码</td><td>步骤 1 的 Token</td></tr>
+          </tbody>
+        </table>
+        <p style={{ marginTop: 8, color: '#94a3b8', fontSize: 14 }}>{cfg.extraNote}</p>
       </div>
 
       <div className="cicd-section">
         <h3>步骤 4：提交 PR/MR 测试</h3>
-        <p>提一个 PR/MR，{platformNames[platform]} CI 会自动触发审查。</p>
+        <p>提一个 PR/MR，{cfg.name} 会自动通知我们平台审查。</p>
       </div>
     </div>
   )

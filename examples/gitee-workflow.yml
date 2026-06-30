@@ -1,0 +1,31 @@
+# AI Code Review — Gitee Go 模板
+#
+# 使用方法：
+#   1. 复制此文件到 .gitee/workflows/review.yml
+#   2. 在仓库 Settings → Secrets 配置：
+#      REVIEW_API_URL = https://your-domain.com/api
+#      REVIEW_TOKEN   = 平台登录 Token
+#   3. 提 PR 自动触发
+
+name: AI Code Review
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+jobs:
+  code-review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Call review API
+        run: |
+          curl -s -X POST "${{ secrets.REVIEW_API_URL }}/review/ci" \
+            -H "Authorization: Bearer ${{ secrets.REVIEW_TOKEN }}" \
+            -H "Content-Type: application/json" \
+            -d '{
+              "git_url": "https://gitee.com/${{ gitee.repository }}",
+              "from_ref": "origin/${{ gitee.base_ref }}",
+              "to_ref": "${{ gitee.head_sha }}"
+            }' > /tmp/review-result.json

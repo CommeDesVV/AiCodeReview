@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
@@ -24,6 +25,7 @@ from app.models import (
     ReviewRequest,
     ReviewResponse,
     ReviewStatus,
+    SEVERITY_ORDER,
     SourceType,
     WebhookPayload,
 )
@@ -596,3 +598,109 @@ def list_reviews(
         for s in sessions
     ]
     return {"items": items, "total": total, "skip": skip, "limit": limit}
+
+
+class CiReviewRequest(BaseModel):
+    git_url: str
+    from_ref: str = ""
+    to_ref: str = ""
+    commit_hash: str = ""
+    title: str = ""
+
+
+@router.post("/ci", response_model=dict)
+def create_ci_review(
+    req: CiReviewRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """CI 调用的同步审查接口。调 OCR CLI 审查分支 diff，返回 JSON。
+
+    供 GitHub Actions 调用，结果也存入 DB 以便在 History 查看。
+    """
+    from app.ocr.adapter import run_ocr_review as _run_ocr
+    from app.ocr.converter import convert_ocr_result
+    import subprocess as _sp
+    import tempfile, shutil
+
+    start = time.monotonic()
+    tmp = tempfile.mkdtemp(prefix="ci-review-")
+    try:
+        clone_cmd = ["git", "clone", "--depth", "30", req.git_url, tmp]
+        _sp.run(clone_cmd, check=True, capture_output=True, timeout=180)
+        ocr_result = _run_ocr(
+            tmp,
+            from_ref=req.from_ref or None,
+            to_ref=req.to_ref or None,
+            commit_hash=req.commit_hash or None,
+            description=req.title,
+        )
+        findings = convert_ocr_result(ocr_result, "")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    elapsed = int((time.monotonic() - start) * 1000)
+    sev_crit = sum(1 for f in findings if f.severity == "严重")
+    sev_high = sum(1 for f in findings if f.severity == "一般")
+    score = max(3, min(10, 10 - sev_crit * 2 - sev_high * 1))
+
+    # 存入 DB
+    session = DBReviewSession(
+        source_type=SourceType.git.value,
+        status=ReviewStatus.completed.value,
+        filename=req.git_url,
+        user_id=current_user.id if current_user else None,
+        summary="",
+        overall_score=score,
+        total_files=len({f.file_path for f in findings}),
+        total_findings=len(findings),
+        input_tokens=ocr_result.get("summary", {}).get("input_tokens", 0),
+        output_tokens=ocr_result.get("summary", {}).get("output_tokens", 0),
+        duration_ms=elapsed,
+        completed_at=datetime.now(timezone.utc),
+    )
+    session.request_payload = json.dumps(req.model_dump())
+    db.add(session)
+    db.flush()
+
+    db.add_all([
+        DBFinding(
+            session_id=session.id,
+            file_path=f.file_path,
+            line_start=f.line_start,
+            line_end=f.line_end,
+            severity=f.severity,
+            severity_order=SEVERITY_ORDER.get(f.severity, 99),
+            category=f.category,
+            title=f.title,
+            description=f.description,
+            suggested_fix=f.suggested_fix,
+            code_snippet=f.code_snippet,
+            status="pending",
+        )
+        for f in findings
+    ])
+    db.commit()
+
+    return {
+        "status": "success",
+        "session_id": session.id,
+        "overall_score": score,
+        "total_findings": len(findings),
+        "total_files": len({f.file_path for f in findings}),
+        "duration_ms": elapsed,
+        "findings": [
+            {
+                "file_path": f.file_path,
+                "line_start": f.line_start,
+                "line_end": f.line_end,
+                "severity": f.severity,
+                "category": f.category,
+                "title": f.title,
+                "description": f.description,
+                "suggested_fix": f.suggested_fix,
+            }
+            for f in findings
+        ],
+    }

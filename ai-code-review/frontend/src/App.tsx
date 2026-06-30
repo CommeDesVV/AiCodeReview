@@ -9,8 +9,9 @@ import AdminPage from './pages/AdminPage'
 import RulesPage from './pages/RulesPage'
 import RankingPage from './pages/RankingPage'
 import DashboardPage from './pages/DashboardPage'
+import CicdPage from './pages/CicdPage'
 
-type Page = 'upload' | 'review' | 'history' | 'admin' | 'rules' | 'dashboard' | 'ranking'
+type Page = 'upload' | 'review' | 'history' | 'admin' | 'rules' | 'dashboard' | 'ranking' | 'cicd'
 
 export default function App() {
   const [loggedIn, setLoggedIn] = useState(false)
@@ -74,6 +75,7 @@ export default function App() {
                 History
               </button>
               <button className={`nav-btn ${page === 'dashboard' ? 'active' : ''}`} onClick={() => setPage('dashboard')}>Dashboard</button>
+              <button className={`nav-btn ${page === 'cicd' ? 'active' : ''}`} onClick={() => setPage('cicd')}>CI/CD</button>
               {isAdmin && (<>
                 <button className={`nav-btn ${page === 'ranking' ? 'active' : ''}`} onClick={() => setPage('ranking')}>Ranking</button>
                 <button className={`nav-btn ${page === 'admin' ? 'active' : ''}`} onClick={() => setPage('admin')}>Admin</button>
@@ -117,6 +119,7 @@ export default function App() {
           {page === 'ranking' && <RankingPage />}
           {page === 'admin' && <AdminPage />}
           {page === 'rules' && <RulesPage />}
+          {page === 'cicd' && <CicdPage />}
         </main>
       </div>
     </ErrorBoundary>

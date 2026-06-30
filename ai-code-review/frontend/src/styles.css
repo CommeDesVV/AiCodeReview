@@ -463,3 +463,16 @@ code, pre {
 .git-file-item.selected { color: #e2e8f0; }
 .git-file-item input { width: 14px; height: 14px; cursor: pointer; }
 .git-file-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── CI/CD 配置页 ────────────────────── */
+.cicd-desc { font-size: 15px; color: #94a3b8; margin-bottom: 24px; }
+.cicd-section { margin-bottom: 28px; }
+.cicd-section h3 { font-size: 16px; margin-bottom: 8px; color: #e2e8f0; }
+.cicd-section p { font-size: 14px; color: #94a3b8; margin-bottom: 8px; }
+.cicd-token-row { display: flex; gap: 8px; align-items: center; }
+.cicd-token-input { font-family: 'JetBrains Mono', 'Fira Code', monospace; font-size: 13px; flex: 1; max-width: 480px; }
+.cicd-table { width: auto; min-width: 300px; border-collapse: collapse; margin-top: 8px; }
+.cicd-table th, .cicd-table td { text-align: left; padding: 8px 16px 8px 0; border-bottom: 1px solid #334155; font-size: 14px; }
+.cicd-table th { color: #94a3b8; font-weight: 600; }
+.cicd-table td code { background: #1e293b; padding: 2px 8px; border-radius: 3px; font-size: 13px; color: #a5f3fc; }
+.cicd-yaml { background: #0f172a; border: 1px solid #334155; border-radius: 4px; padding: 16px; font-size: 13px; overflow-x: auto; color: #e2e8f0; line-height: 1.6; }

@@ -1,0 +1,23 @@
+# AI Code Review — GitLab CI 模板
+#
+# 使用方法：
+#   1. 复制此文件到仓库根目录，命名为 .gitlab-ci.yml
+#   2. 在 Settings → CI/CD → Variables 配置：
+#      REVIEW_API_URL = https://your-domain.com/api
+#      REVIEW_TOKEN   = 平台登录 Token
+#   3. 提 MR 自动触发
+
+review:
+  stage: test
+  only:
+    - merge_requests
+  script:
+    - apk add --no-cache curl git
+    - curl -s -X POST "$REVIEW_API_URL/review/ci" \
+        -H "Authorization: Bearer $REVIEW_TOKEN" \
+        -H "Content-Type: application/json" \
+        -d '{
+          "git_url": "'"$CI_PROJECT_URL"'",
+          "from_ref": "origin/'"$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"'",
+          "to_ref": "'"$CI_MERGE_REQUEST_SOURCE_BRANCH_SHA"'"
+        }' > /tmp/review-result.json

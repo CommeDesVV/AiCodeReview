@@ -460,24 +460,26 @@ def list_workspace_files(repo_path: str) -> list[str]:
         [*git_cfg, "-C", repo_path, "ls-files"],
         capture_output=True, text=True, timeout=30,
     )
-    for path in r1.stdout.strip().splitlines():
-        if not path:
-            continue
-        path = path.replace("\\", "/")
-        if not should_ignore(path):
-            seen.add(path)
+    if r1.stdout:
+        for path in r1.stdout.strip().splitlines():
+            if not path:
+                continue
+            path = path.replace("\\", "/")
+            if not should_ignore(path):
+                seen.add(path)
 
     # 2. Untracked files (respect .gitignore)
     r2 = subprocess.run(
         [*git_cfg, "-C", repo_path, "ls-files", "--others", "--exclude-standard"],
         capture_output=True, text=True, timeout=30,
     )
-    for path in r2.stdout.strip().splitlines():
-        if not path:
-            continue
-        path = path.replace("\\", "/")
-        if not should_ignore(path):
-            seen.add(path)
+    if r2.stdout:
+        for path in r2.stdout.strip().splitlines():
+            if not path:
+                continue
+            path = path.replace("\\", "/")
+            if not should_ignore(path):
+                seen.add(path)
 
     return sorted(seen)
 

@@ -44,7 +44,13 @@ export default function UploadPage({ onReviewCreated }: Props) {
     setLoadingOcrTree(true)
     setError('')
     try {
-      const result = await getGitTree(ocrRepoPath.trim())
+      const res = await fetch('/api/review/workspace-files', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repo_path: ocrRepoPath.trim() }),
+      })
+      if (!res.ok) throw new Error((await res.text()) || '读取仓库文件失败')
+      const result = await res.json()
       if (!result || !Array.isArray(result.files)) throw new Error('Invalid server response')
       setOcrFiles(result.files)
       setOcrSelectedPaths(new Set(result.files))
@@ -52,8 +58,6 @@ export default function UploadPage({ onReviewCreated }: Props) {
       const msg = e instanceof Error ? e.message : ''
       if (msg.includes('不是有效的 git 仓库') || msg.includes('路径不存在')) {
         setError(msg)
-      } else if (msg.includes('Failed to clone')) {
-        setError('无法读取仓库，请检查路径是否有权限访问')
       } else {
         setError('读取仓库文件失败: ' + (msg || '未知错误'))
       }

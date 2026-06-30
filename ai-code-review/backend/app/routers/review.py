@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
+from pydantic import BaseModel
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
@@ -74,6 +75,10 @@ async def upload_context_files(files: list[UploadFile] = File(...)):
     return {"file_ids": file_ids}
 
 
+class WorkspaceTreeRequest(BaseModel):
+    repo_path: str
+
+
 @router.post("/git-tree")
 def list_git_tree(req: GitTreeRequest):
     """Clone a git repo (shallow) and return its file tree for directory selection."""
@@ -81,6 +86,17 @@ def list_git_tree(req: GitTreeRequest):
     try:
         files = prepare_service.list_git_files(req.git_url, req.git_branch)
     except RuntimeError as e:
+        raise HTTPException(400, str(e))
+    return {"files": files, "total": len(files)}
+
+
+@router.post("/workspace-files")
+def list_workspace_files(req: WorkspaceTreeRequest):
+    """List all reviewable files in a local git workspace (tracked + untracked)."""
+    from app.services import prepare as prepare_service
+    try:
+        files = prepare_service.list_workspace_files(req.repo_path)
+    except (RuntimeError, ValueError) as e:
         raise HTTPException(400, str(e))
     return {"files": files, "total": len(files)}
 
